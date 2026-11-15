@@ -45,12 +45,12 @@ Ghostwriter is MIT-licensed. Source, issue tracker, and developer docs at github
   <Tag Value="Code Mod" />
   <Thumbnail Value="Properties/Thumbnail.png" />
   <AccessLevel Value="Public" />
-  <ModVersion Value="0.7.2" />
+  <ModVersion Value="0.7.3" />
   <GameVersion Value="1.6.*" />
   <Dependency Id="87428" />
   <ExternalLink Type="github" Url="https://github.com/williamlang/city-storytelling-mod" />
   <ExternalLink Type="discord" Url="https://discord.com/channels/1024242828114673724/1513346547717378209/1513346547717378209" />
   <ChangeLog>
-**0.7.2** &#8212; Rebuilt for the latest patch.
+**0.7.3** &#8212; Rebuilt for the latest patch.
   </ChangeLog>
 </Publish>
