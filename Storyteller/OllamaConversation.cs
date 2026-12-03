@@ -95,6 +95,18 @@ namespace CityStoryMod.Storyteller
             return await PostAndCapture(ct);
         }
 
+        // Local models are never resumed across runs: their context windows
+        // are small (often 8–32k) and Ollama silently drops the oldest tokens
+        // when a prompt overflows, so a growing transcript would start eating
+        // the system prompt without any error to show for it.
+        public override int MaxResumeContextTokens => 0;
+
+        public override async Task<AssistantTurn> SendUserMessage(string userPrompt, CancellationToken ct)
+        {
+            _messages.Add(new JObject { ["role"] = "user", ["content"] = userPrompt });
+            return await PostAndCapture(ct);
+        }
+
         async Task<AssistantTurn> PostAndCapture(CancellationToken ct)
         {
             JObject response = await Post(ct);
@@ -144,10 +156,9 @@ namespace CityStoryMod.Storyteller
             int contentLen = content?.Length ?? 0;
             _log.Info($"Ollama turn: done_reason={doneReason ?? "(none)"} content_len={contentLen} tool_calls={calls.Count}");
 
-            // num_predict cap hit — output was truncated mid-stream. AgentLoop
-            // would otherwise treat this as a completed turn and the model's
-            // partial sentence becomes the final answer. Loud warn so debugging
-            // "why did it cut off mid-paragraph" is fast.
+            // num_predict cap hit — output was truncated mid-stream. Reported
+            // to AgentLoop as TurnStop.MaxTokens below; the warn here keeps
+            // "why did it cut off mid-paragraph" fast to debug.
             if (doneReason == "length")
                 _log.Warn($"Ollama: response truncated at num_predict={MaxOutputTokens}. Bump it if outputs keep cutting off.");
 
@@ -167,7 +178,8 @@ namespace CityStoryMod.Storyteller
                 text.ToString(),
                 calls,
                 calls.Count > 0,
-                ParseUsage(response));
+                ParseUsage(response),
+                doneReason == "length" ? TurnStop.MaxTokens : TurnStop.Normal);
         }
 
         async Task<JObject> Post(CancellationToken ct)

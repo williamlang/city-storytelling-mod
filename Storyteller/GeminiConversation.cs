@@ -119,12 +119,36 @@ namespace CityStoryMod.Storyteller
             return await PostAndCapture(ct);
         }
 
+        public override async Task<AssistantTurn> SendUserMessage(string userPrompt, CancellationToken ct)
+        {
+            _contents.Add(new JObject
+            {
+                ["role"] = "user",
+                ["parts"] = new JArray { new JObject { ["text"] = userPrompt } },
+            });
+            return await PostAndCapture(ct);
+        }
+
         async Task<AssistantTurn> PostAndCapture(CancellationToken ct)
         {
             JObject response = await Post(ct);
-            JObject candidate = (JObject)((JArray)response["candidates"])[0];
-            JObject candidateContent = (JObject)candidate["content"];
-            JArray parts = (JArray)candidateContent["parts"];
+            TokenUsage usage = ParseUsage(response["usageMetadata"] as JObject);
+
+            // A prompt-level block comes back with no candidates at all, and a
+            // candidate stopped for safety can arrive with no content. Both
+            // used to surface as a NullReferenceException; report them as a
+            // refusal instead.
+            JObject candidate = (response["candidates"] as JArray)?.First as JObject;
+            JArray parts = candidate?["content"]?["parts"] as JArray;
+            string finishReason = (string)candidate?["finishReason"];
+            TurnStop stop = ClassifyFinish(finishReason, candidate == null);
+
+            if (parts == null || parts.Count == 0)
+            {
+                if (stop == TurnStop.Normal) stop = TurnStop.Refusal;
+                _log.Warn($"Gemini returned no content (finishReason={finishReason ?? "(none)"}, promptFeedback={response["promptFeedback"]?.ToString(Formatting.None) ?? "(none)"}).");
+                return BuildTurn("", new List<ToolCall>(), false, usage, stop);
+            }
 
             // Echo the model turn into our history so the next request has full
             // context (including any functionCall blocks Gemini emitted).
@@ -158,7 +182,26 @@ namespace CityStoryMod.Storyteller
                 text.ToString(),
                 calls,
                 calls.Count > 0,
-                ParseUsage(response["usageMetadata"] as JObject));
+                usage,
+                stop);
+        }
+
+        static TurnStop ClassifyFinish(string finishReason, bool noCandidate)
+        {
+            if (noCandidate) return TurnStop.Refusal;
+            switch (finishReason)
+            {
+                case "MAX_TOKENS":
+                    return TurnStop.MaxTokens;
+                case "SAFETY":
+                case "RECITATION":
+                case "BLOCKLIST":
+                case "PROHIBITED_CONTENT":
+                case "SPII":
+                    return TurnStop.Refusal;
+                default:
+                    return TurnStop.Normal;
+            }
         }
 
         async Task<JObject> Post(CancellationToken ct)
@@ -172,18 +215,19 @@ namespace CityStoryMod.Storyteller
                 ["generationConfig"] = new JObject { ["maxOutputTokens"] = MaxOutputTokens },
             };
 
-            HttpRequestMessage req = new HttpRequestMessage(HttpMethod.Post, url)
-            {
-                Content = new StringContent(body.ToString(Formatting.None), Encoding.UTF8, "application/json"),
-            };
+            string json = body.ToString(Formatting.None);
+            HttpResult result = await HttpRetry.SendAsync(
+                _http,
+                () => new HttpRequestMessage(HttpMethod.Post, url)
+                {
+                    Content = new StringContent(json, Encoding.UTF8, "application/json"),
+                },
+                ct,
+                msg => _log.Warn($"Gemini API: {msg}"));
 
-            using (HttpResponseMessage resp = await _http.SendAsync(req, ct))
-            {
-                string text = await resp.Content.ReadAsStringAsync();
-                if (!resp.IsSuccessStatusCode)
-                    throw new Exception($"Gemini API {(int)resp.StatusCode}: {text}");
-                return JObject.Parse(text);
-            }
+            if (!result.IsSuccess)
+                throw new Exception($"Gemini API {result.StatusCode}: {result.Body}");
+            return JObject.Parse(result.Body);
         }
 
         static JArray SerializeTools(IReadOnlyList<ToolSchema> tools)

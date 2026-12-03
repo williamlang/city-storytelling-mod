@@ -724,10 +724,11 @@ namespace CityStoryMod.Systems
         public void ClearChatHistory(string reason)
         {
             try { Mod.Storyteller?.Cancel(); } catch { /* cancel best-effort */ }
-            // Reset CLI session continuity too — clearing the chat means the
-            // visible history is wiped, and we don't want the next CLI run
-            // to `--continue` into context the player no longer sees.
-            try { Mod.Storyteller?.ResetCliSession(); } catch { /* best-effort */ }
+            // Reset session continuity too — clearing the chat means the
+            // visible history is wiped, and we don't want the next run (CLI
+            // `--continue` or a resumed API conversation) to pick up context
+            // the player no longer sees.
+            try { Mod.Storyteller?.ResetSession(); } catch { /* best-effort */ }
             OnClearMessages();
             _log.Info($"Cleared Ghostwriter chat history ({reason}).");
         }

@@ -85,6 +85,12 @@ namespace CityStoryMod.Storyteller
             return await PostAndCapture(ct);
         }
 
+        public override async Task<AssistantTurn> SendUserMessage(string userPrompt, CancellationToken ct)
+        {
+            _messages.Add(new JObject { ["role"] = "user", ["content"] = userPrompt });
+            return await PostAndCapture(ct);
+        }
+
         async Task<AssistantTurn> PostAndCapture(CancellationToken ct)
         {
             JObject response = await Post(ct);
@@ -125,11 +131,24 @@ namespace CityStoryMod.Storyteller
             }
 
             string finishReason = (string)choice["finish_reason"];
+            TurnStop stop =
+                finishReason == "length" ? TurnStop.MaxTokens :
+                finishReason == "content_filter" ? TurnStop.Refusal :
+                TurnStop.Normal;
+
+            // "length" with tool_calls present means the last call's arguments
+            // were cut off. The calls are already in history and each needs a
+            // role=tool reply, so keep the turn open; AgentLoop answers the
+            // cut-off call with an error instead of running it.
+            bool awaitsTools = calls.Count > 0
+                && (finishReason == "tool_calls" || finishReason == "length");
+
             return BuildTurn(
                 text.ToString(),
                 calls,
-                finishReason == "tool_calls" && calls.Count > 0,
-                ParseUsage(response["usage"] as JObject));
+                awaitsTools,
+                ParseUsage(response["usage"] as JObject),
+                stop);
         }
 
         async Task<JObject> Post(CancellationToken ct)
@@ -142,19 +161,24 @@ namespace CityStoryMod.Storyteller
                 ["tools"] = _toolsArray,
             };
 
-            HttpRequestMessage req = new HttpRequestMessage(HttpMethod.Post, Endpoint)
-            {
-                Content = new StringContent(body.ToString(Formatting.None), Encoding.UTF8, "application/json"),
-            };
-            req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _apiKey);
+            string json = body.ToString(Formatting.None);
+            HttpResult result = await HttpRetry.SendAsync(
+                _http,
+                () =>
+                {
+                    HttpRequestMessage req = new HttpRequestMessage(HttpMethod.Post, Endpoint)
+                    {
+                        Content = new StringContent(json, Encoding.UTF8, "application/json"),
+                    };
+                    req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _apiKey);
+                    return req;
+                },
+                ct,
+                msg => _log.Warn($"OpenAI API: {msg}"));
 
-            using (HttpResponseMessage resp = await _http.SendAsync(req, ct))
-            {
-                string text = await resp.Content.ReadAsStringAsync();
-                if (!resp.IsSuccessStatusCode)
-                    throw new Exception($"OpenAI API {(int)resp.StatusCode}: {text}");
-                return JObject.Parse(text);
-            }
+            if (!result.IsSuccess)
+                throw new Exception($"OpenAI API {result.StatusCode}: {result.Body}");
+            return JObject.Parse(result.Body);
         }
 
         static JArray SerializeTools(IReadOnlyList<ToolSchema> tools)

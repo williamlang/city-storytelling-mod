@@ -33,21 +33,74 @@ namespace CityStoryMod.Storyteller
         // when true, it appends `--continue` so Claude Code resumes the most
         // recent session in the city dir (preserving conversation context
         // across submissions). Set true after the first successful CLI run;
-        // reset on save-load edge / city rename / explicit chat-clear so the
+        // reset (ResetSession) on save-load edge / city rename / chat-clear so the
         // next run starts fresh and we don't `--continue` into a session that
         // referenced a different city or a wiped chat.
         //
-        // Only meaningful for the CLI provider — API providers (Anthropic,
-        // OpenAI, Gemini, Ollama) maintain their own conversation history
-        // inside the Conversation object.
+        // Only meaningful for the CLI provider — API providers keep their
+        // history in a Conversation object, parked in _apiSession below
+        // between runs.
         bool _cliSessionActive;
         public bool ShouldContinueCliSession => _cliSessionActive;
         public void MarkCliSessionStarted() => _cliSessionActive = true;
-        public void ResetCliSession()
+
+        // API session continuity — the counterpart of the CLI's `--continue`.
+        // After a chat prompt finishes cleanly its Conversation is parked here
+        // so the player's next prompt continues the same transcript instead of
+        // starting cold. The key (provider + model + city dir) guarantees a
+        // settings change or a different city never resumes someone else's
+        // history.
+        //
+        // Take/Store run on the run's worker thread and ResetSession on the
+        // main thread, hence the lock. The generation counter covers a reset
+        // landing while a run is in flight: that run took the session (or
+        // started a new one) under the old generation, so its Store is
+        // ignored and the cleared chat stays cleared.
+        readonly object _sessionLock = new object();
+        Conversation _apiSession;
+        string _apiSessionKey;
+        int _sessionGeneration;
+
+        // Removes and returns the parked conversation if it matches `key`,
+        // otherwise null (a mismatched one is discarded). The caller owns it
+        // for the duration of the run and hands it back via StoreApiSession.
+        public Conversation TakeApiSession(string key, out int generation)
         {
-            if (!_cliSessionActive) return;
+            lock (_sessionLock)
+            {
+                generation = _sessionGeneration;
+                Conversation conv = _apiSessionKey == key ? _apiSession : null;
+                _apiSession = null;
+                _apiSessionKey = null;
+                return conv;
+            }
+        }
+
+        public void StoreApiSession(string key, Conversation conv, int generation)
+        {
+            lock (_sessionLock)
+            {
+                if (generation != _sessionGeneration) return;
+                _apiSession = conv;
+                _apiSessionKey = key;
+            }
+        }
+
+        // Forget conversational context on both paths: the next run starts
+        // fresh. Called on chat-clear, which also covers the save-load edge.
+        public void ResetSession()
+        {
+            bool hadApiSession;
+            lock (_sessionLock)
+            {
+                _sessionGeneration++;
+                hadApiSession = _apiSession != null;
+                _apiSession = null;
+                _apiSessionKey = null;
+            }
+            if (!_cliSessionActive && !hadApiSession) return;
             _cliSessionActive = false;
-            _log.Info("Storyteller CLI session continuity reset.");
+            _log.Info("Storyteller session continuity reset.");
         }
 
         public StorytellerDispatcher(ILog log) { _log = log; }
@@ -75,6 +128,14 @@ namespace CityStoryMod.Storyteller
         public Conversation AttachConversation(Conversation conv)
         {
             if (conv == null) return null;
+            // A resumed conversation is attached once per run. If the previous
+            // run's Tick hasn't detached it yet, subscribing again would fire
+            // every event twice.
+            if (_activeConversation != null)
+            {
+                _activeConversation.AssistantTurnCompleted -= ForwardAssistantTurn;
+                _activeConversation.ToolResultsRecorded -= ForwardToolResults;
+            }
             _activeConversation = conv;
             conv.AssistantTurnCompleted += ForwardAssistantTurn;
             conv.ToolResultsRecorded += ForwardToolResults;
@@ -181,6 +242,12 @@ namespace CityStoryMod.Storyteller
         public RunResult WithDuration(TimeSpan d)
         {
             Duration = d;
+            return this;
+        }
+
+        public RunResult WithFilesWritten(int n)
+        {
+            FilesWritten = n;
             return this;
         }
 

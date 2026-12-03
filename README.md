@@ -48,7 +48,7 @@ Default in Options is **Anthropic API with Claude Opus** — the most expressive
 **Install:**
 1. Subscribe to Ghostwriter in Paradox Mods. Carto (a peer dependency for spatial map data) auto-installs alongside.
 2. Launch CS2 and enable Ghostwriter in the mods list. **Restart CS2** so both mods load fresh.
-3. Open **Options → Ghostwriter**, pick your provider, paste your key or set up the CLI as above, and confirm a model id (the default `claude-opus-4-7` is fine for Anthropic; pick something installed locally for Ollama).
+3. Open **Options → Ghostwriter**, pick your provider, paste your key or set up the CLI as above, and confirm a model id (the default `claude-opus-5-5` is fine for Anthropic; pick something installed locally for Ollama).
 
 **First run:** start a new city and play for a minute. The mod auto-exports a snapshot of the city's state every 5 minutes (configurable in Options) — and on first save load, it also captures the map's spatial geometry via Carto. When you're ready to meet your ghostwriter:
 

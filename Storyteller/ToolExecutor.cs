@@ -50,10 +50,50 @@ namespace CityStoryMod.Storyteller
                 case "write_file":
                 {
                     string p = ResolveSafePath((string)input["path"]);
+                    string content = RequireString(input, "content");
                     Directory.CreateDirectory(Path.GetDirectoryName(p));
-                    File.WriteAllText(p, (string)input["content"]);
+                    File.WriteAllText(p, content);
                     FilesWritten++;
                     return $"Wrote {(string)input["path"]}";
+                }
+                case "append_file":
+                {
+                    string p = ResolveSafePath((string)input["path"]);
+                    string content = RequireString(input, "content");
+                    Directory.CreateDirectory(Path.GetDirectoryName(p));
+                    File.AppendAllText(p, content);
+                    FilesWritten++;
+                    return $"Appended {content.Length} characters to {(string)input["path"]}";
+                }
+                case "edit_file":
+                {
+                    string rel = (string)input["path"];
+                    string p = ResolveSafePath(rel);
+                    string oldText = RequireString(input, "old_string");
+                    string newText = RequireString(input, "new_string");
+                    if (oldText.Length == 0) throw new Exception("old_string is empty.");
+                    if (oldText == newText) throw new Exception("old_string and new_string are identical; nothing to change.");
+                    if (!File.Exists(p)) throw new Exception($"File not found: {rel}");
+
+                    string text = File.ReadAllText(p);
+                    // The model sees and writes "\n"; scaffolded template files
+                    // on Windows can carry "\r\n". Match in the file's own
+                    // convention so a multi-line old_string still lands.
+                    if (text.Contains("\r\n") && !oldText.Contains("\r"))
+                    {
+                        oldText = oldText.Replace("\n", "\r\n");
+                        newText = newText.Replace("\r\n", "\n").Replace("\n", "\r\n");
+                    }
+
+                    int first = text.IndexOf(oldText, StringComparison.Ordinal);
+                    if (first < 0)
+                        throw new Exception($"old_string was not found in {rel}. Read the file and copy the text exactly, including whitespace.");
+                    if (text.IndexOf(oldText, first + oldText.Length, StringComparison.Ordinal) >= 0)
+                        throw new Exception($"old_string matches more than one place in {rel}. Include more surrounding text so it is unique.");
+
+                    File.WriteAllText(p, text.Substring(0, first) + newText + text.Substring(first + oldText.Length));
+                    FilesWritten++;
+                    return $"Edited {rel}";
                 }
                 case "list_dir":
                 {
@@ -89,6 +129,17 @@ namespace CityStoryMod.Storyteller
                 default:
                     throw new Exception($"Unknown tool: {toolName}");
             }
+        }
+
+        // A missing string argument used to fall through as null — for
+        // write_file that meant silently saving an empty file. Fail instead so
+        // the model sees the mistake.
+        static string RequireString(JObject input, string name)
+        {
+            JToken token = input?[name];
+            if (token == null || token.Type != JTokenType.String)
+                throw new Exception($"Missing required string argument '{name}'.");
+            return (string)token;
         }
 
         // Reject absolute paths, .. traversal, and any resolved path that escapes

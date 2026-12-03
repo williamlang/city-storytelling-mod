@@ -188,7 +188,7 @@ namespace CityStoryMod
             Provider = LlmProvider.AnthropicAPI;
             ApiKey = "";
             RevealApiKey = false;
-            Model = "claude-opus-4-7";
+            Model = "claude-opus-5-5";
             OllamaBaseUrl = "http://localhost:11434";
             ShowToolCalls = false;
         }

@@ -15,6 +15,13 @@ namespace CityStoryMod.Storyteller
     //
     // until the assistant returns RequiresToolResponse=false or the hop cap is
     // hit. Token usage and files-written counters are aggregated and logged.
+    // A conversation that already ran (see Conversation.CanResume) skips
+    // SendInitial and continues with SendUserMessage instead.
+    //
+    // Two abnormal stops are handled here rather than treated as "done": a
+    // refusal ends the run as a failure without running that turn's tools,
+    // and an output-cap cutoff has its incomplete tool call answered with an
+    // error (ToolTurn) so the model retries in smaller pieces.
     //
     // Two entry points: RunCommandAsync loads the user prompt from a slash
     // command file under .claude/commands/, while RunPromptAsync uses a raw
@@ -22,6 +29,11 @@ namespace CityStoryMod.Storyteller
     public static class AgentLoop
     {
         const int MaxHops = 50;
+
+        // A model that keeps running into the output cap isn't going to
+        // recover by being asked again, and each attempt is a full-price
+        // maximum-length response.
+        const int MaxTruncatedInARow = 3;
 
         public static Task<RunResult> RunCommandAsync(
             Conversation conv,
@@ -76,32 +88,50 @@ namespace CityStoryMod.Storyteller
             string system = File.ReadAllText(systemPath);
             ToolExecutor tools = new ToolExecutor(cityDirFull);
 
-            AssistantTurn turn = await conv.SendInitial(system, userPrompt, ToolSchemas.Default, ct);
+            // A conversation handed back from an earlier run already carries the
+            // system prompt, tool list and transcript — just add the new turn.
+            bool resumed = conv.Started;
+            if (resumed) log.Info($"Resuming conversation (~{conv.LastContextTokens} tokens of context).");
+            AssistantTurn turn = resumed
+                ? await conv.SendUserMessage(userPrompt, ct)
+                : await conv.SendInitial(system, userPrompt, ToolSchemas.Default, ct);
             LogHop(log, 0, turn.Usage);
 
             int hop = 0;
+            int truncatedInARow = 0;
             for (; hop < MaxHops; hop++)
             {
                 ct.ThrowIfCancellationRequested();
+
+                if (turn.Stop == TurnStop.Refusal)
+                {
+                    // Never run a refused turn's tools — a refusal can cut a
+                    // tool call off mid-argument.
+                    log.Warn($"Hop {hop}: the model declined the request; ending run.");
+                    return RunResult.Failed("The model declined this request, so the run stopped. Files written before that point were kept.")
+                        .WithFilesWritten(tools.FilesWritten)
+                        .WithUsage(conv.TotalUsage);
+                }
+
+                if (turn.Stop == TurnStop.MaxTokens)
+                {
+                    truncatedInARow++;
+                    log.Warn($"Hop {hop}: response cut off at the output-token limit ({truncatedInARow} in a row).");
+                    if (truncatedInARow >= MaxTruncatedInARow)
+                    {
+                        return RunResult.Failed($"The model's output was cut off at the output-token limit {truncatedInARow} times in a row, so the run stopped. Files written before that point were kept.")
+                            .WithFilesWritten(tools.FilesWritten)
+                            .WithUsage(conv.TotalUsage);
+                    }
+                }
+                else
+                {
+                    truncatedInARow = 0;
+                }
+
                 if (!turn.RequiresToolResponse) break;
 
-                List<ToolResult> results = new List<ToolResult>(turn.ToolCalls.Count);
-                foreach (ToolCall call in turn.ToolCalls)
-                {
-                    string content;
-                    bool isError = false;
-                    try
-                    {
-                        content = tools.Execute(call.Name, call.Input);
-                    }
-                    catch (Exception ex)
-                    {
-                        content = $"Error: {ex.Message}";
-                        isError = true;
-                        log.Warn($"Tool '{call.Name}' failed: {ex.Message}");
-                    }
-                    results.Add(new ToolResult { ToolUseId = call.Id, Content = content, IsError = isError });
-                }
+                List<ToolResult> results = ToolTurn.Execute(turn, tools.Execute, msg => log.Warn(msg));
 
                 LogToolCalls(log, hop, turn.ToolCalls);
                 conv.NotifyToolResults(results);
@@ -126,7 +156,10 @@ namespace CityStoryMod.Storyteller
                     .WithUsage(totalUsage);
             }
             log.Info($"Run complete: {tools.FilesWritten} file(s) written across {hop + 1} hop(s).");
-            return RunResult.Ok(tools.FilesWritten).WithUsage(totalUsage);
+            RunResult done = RunResult.Ok(tools.FilesWritten).WithUsage(totalUsage);
+            return turn.Stop == TurnStop.MaxTokens
+                ? done.WithMessage("The model's final reply was cut off at the output-token limit.")
+                : done;
         }
 
         static void LogHop(ILog log, int hop, TokenUsage u)

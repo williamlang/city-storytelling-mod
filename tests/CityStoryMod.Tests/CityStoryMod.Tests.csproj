@@ -27,6 +27,15 @@
     <Compile Include="..\..\Storyteller\MapCoords.cs" Link="LinkedSources\MapCoords.cs" />
     <Compile Include="..\..\Storyteller\QuickstartConfig.cs" Link="LinkedSources\QuickstartConfig.cs" />
     <Compile Include="..\..\Storyteller\CityPointers.cs" Link="LinkedSources\CityPointers.cs" />
+    <Compile Include="..\..\Storyteller\Conversation.cs" Link="LinkedSources\Conversation.cs" />
+    <Compile Include="..\..\Storyteller\HttpRetry.cs" Link="LinkedSources\HttpRetry.cs" />
+    <Compile Include="..\..\Storyteller\ToolExecutor.cs" Link="LinkedSources\ToolExecutor.cs" />
+    <Compile Include="..\..\Storyteller\ToolSchemas.cs" Link="LinkedSources\ToolSchemas.cs" />
+    <Compile Include="..\..\Storyteller\ToolTurn.cs" Link="LinkedSources\ToolTurn.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Reference Include="System.Net.Http" />
   </ItemGroup>
 
   <ItemGroup>

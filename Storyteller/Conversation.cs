@@ -12,9 +12,12 @@ namespace CityStoryMod.Storyteller
     // contents+parts, etc.). The shared AgentLoop talks to providers through this
     // abstraction without knowing the differences.
     //
-    // Lifecycle: instantiate per run. Call SendInitial once with the system prompt
-    // and the first user turn. Then loop SendToolResults until AssistantTurn says
-    // the model is done (no tool calls or stop reason indicates end_turn).
+    // Lifecycle: call SendInitial once with the system prompt and the first user
+    // turn, then loop SendToolResults until AssistantTurn says the model is done
+    // (no tool calls or stop reason indicates end_turn). A conversation that
+    // finished cleanly (CanResume) can take a follow-up via SendUserMessage in a
+    // later run, which is how the in-game chat keeps its memory between
+    // submissions — StorytellerDispatcher holds the instance in between.
     //
     // Token accounting: each provider's response parser calls BuildTurn(...) which
     // accumulates into TotalUsage and fires TurnCompleted. Callers read TotalUsage
@@ -50,6 +53,42 @@ namespace CityStoryMod.Storyteller
             IReadOnlyList<ToolResult> results,
             CancellationToken ct);
 
+        // Appends a new user turn to a conversation that already ran. Only
+        // valid when CanResume is true — the system prompt and tool list from
+        // SendInitial are reused as-is.
+        public abstract Task<AssistantTurn> SendUserMessage(
+            string userPrompt,
+            CancellationToken ct);
+
+        // True once the first response has been parsed.
+        public bool Started { get; private set; }
+
+        // Size of the context the model saw on its most recent turn, plus what
+        // it wrote back — i.e. roughly what the next request will cost to
+        // re-send. Used to decide when a resumed chat has grown too big.
+        public int LastContextTokens { get; private set; }
+
+        // Above this, a follow-up starts a fresh conversation instead of
+        // resuming. History is re-sent on every hop, so an unbounded chat gets
+        // steadily more expensive and eventually overflows the model's window;
+        // canon files on disk are the storyteller's durable memory, so dropping
+        // the transcript loses conversational thread, not world state.
+        public virtual int MaxResumeContextTokens => 120000;
+
+        bool _lastTurnAwaitsTools;
+        TurnStop _lastStop;
+
+        // A conversation can take another user turn only if the last response
+        // closed its turn cleanly (no tool calls left unanswered — providers
+        // reject a history with dangling tool calls — and not cut off or
+        // refused, where the history may be missing its final assistant turn)
+        // and the transcript is still within budget.
+        public bool CanResume =>
+            Started
+            && !_lastTurnAwaitsTools
+            && _lastStop == TurnStop.Normal
+            && LastContextTokens <= MaxResumeContextTokens;
+
         // Provider parsers call this once per response in lieu of constructing
         // an AssistantTurn directly. Keeps TotalUsage in sync and ensures the
         // AssistantTurnCompleted event fires consistently across providers.
@@ -57,15 +96,21 @@ namespace CityStoryMod.Storyteller
             string textContent,
             IReadOnlyList<ToolCall> toolCalls,
             bool requiresToolResponse,
-            TokenUsage usage)
+            TokenUsage usage,
+            TurnStop stop = TurnStop.Normal)
         {
             TotalUsage += usage;
+            Started = true;
+            _lastTurnAwaitsTools = requiresToolResponse;
+            _lastStop = stop;
+            LastContextTokens = usage.InputTokens + usage.CacheReadTokens + usage.CacheWriteTokens + usage.OutputTokens;
             AssistantTurn turn = new AssistantTurn
             {
                 TextContent = textContent,
                 ToolCalls = toolCalls,
                 RequiresToolResponse = requiresToolResponse,
                 Usage = usage,
+                Stop = stop,
             };
             AssistantTurnCompleted?.Invoke(turn);
             return turn;
@@ -93,6 +138,25 @@ namespace CityStoryMod.Storyteller
         public bool RequiresToolResponse;
 
         public TokenUsage Usage;
+
+        // Why the model stopped, normalized across providers. Anything other
+        // than Normal means the turn's content can't be taken at face value.
+        public TurnStop Stop;
+    }
+
+    public enum TurnStop
+    {
+        // Finished its turn or handed off to tools.
+        Normal,
+
+        // Hit the output-token cap mid-generation. Text is cut off, and the
+        // last tool call (if any) may carry incomplete arguments that still
+        // parse as valid JSON — it must not be executed.
+        MaxTokens,
+
+        // The provider's safety layer declined or blocked the response. None
+        // of the turn's tool calls should run.
+        Refusal,
     }
 
     public class ToolCall

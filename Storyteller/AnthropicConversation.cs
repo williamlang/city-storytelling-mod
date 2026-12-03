@@ -24,10 +24,14 @@ namespace CityStoryMod.Storyteller
     {
         const string Endpoint = "https://api.anthropic.com/v1/messages";
         const string AnthropicVersion = "2023-06-01";
-        const int MaxTokens = 8192;
+        // Per-response output cap. Thinking tokens count against it on models
+        // that think by default, so a low cap truncates long canon writes.
+        // 16k is about the most a non-streaming request can generate inside
+        // the HTTP timeout below; going higher needs streaming.
+        const int MaxTokens = 16000;
         const int MaxMessageCacheMarkers = 3;
 
-        static readonly HttpClient _http = new HttpClient { Timeout = TimeSpan.FromMinutes(5) };
+        static readonly HttpClient _http = new HttpClient { Timeout = TimeSpan.FromMinutes(10) };
 
         readonly string _apiKey;
         readonly string _model;
@@ -92,14 +96,26 @@ namespace CityStoryMod.Storyteller
             return CaptureAssistantTurn(response);
         }
 
+        public override async Task<AssistantTurn> SendUserMessage(string userPrompt, CancellationToken ct)
+        {
+            _messages.Add(new JObject { ["role"] = "user", ["content"] = userPrompt });
+            JObject response = await Post(ct);
+            return CaptureAssistantTurn(response);
+        }
+
         // Append the assistant content into _messages (DeepCloned so the response
         // tree we read for tool calls is detached from the messages tree we send
         // next), then build the provider-agnostic AssistantTurn for AgentLoop.
+        // The content goes back verbatim — thinking blocks included — because
+        // newer models reject a history whose earlier turns were altered.
         AssistantTurn CaptureAssistantTurn(JObject response)
         {
             string stopReason = (string)response["stop_reason"];
-            JArray content = (JArray)response["content"];
-            _messages.Add(new JObject { ["role"] = "assistant", ["content"] = content.DeepClone() });
+            JArray content = response["content"] as JArray ?? new JArray();
+            // An empty assistant turn can't be replayed (the API rejects empty
+            // content), and a refusal carries nothing worth keeping.
+            if (content.Count > 0)
+                _messages.Add(new JObject { ["role"] = "assistant", ["content"] = content.DeepClone() });
 
             StringBuilder text = new StringBuilder();
             List<ToolCall> calls = new List<ToolCall>();
@@ -120,11 +136,24 @@ namespace CityStoryMod.Storyteller
                 }
             }
 
+            TurnStop stop =
+                stopReason == "max_tokens" ? TurnStop.MaxTokens :
+                stopReason == "refusal" ? TurnStop.Refusal :
+                TurnStop.Normal;
+
+            // A max_tokens stop can leave a tool_use block in the content. It
+            // still needs a tool_result on the next request (the API rejects an
+            // unanswered tool_use), so the turn stays open; AgentLoop answers
+            // the cut-off call with an error instead of running it.
+            bool awaitsTools = calls.Count > 0
+                && (stopReason == "tool_use" || stopReason == "max_tokens");
+
             return BuildTurn(
                 text.ToString(),
                 calls,
-                stopReason == "tool_use" && calls.Count > 0,
-                ParseUsage(response["usage"] as JObject));
+                awaitsTools,
+                ParseUsage(response["usage"] as JObject),
+                stop);
         }
 
         async Task<JObject> Post(CancellationToken ct)
@@ -138,20 +167,25 @@ namespace CityStoryMod.Storyteller
                 ["tools"] = _toolsArray,
             };
 
-            HttpRequestMessage req = new HttpRequestMessage(HttpMethod.Post, Endpoint)
-            {
-                Content = new StringContent(body.ToString(Formatting.None), Encoding.UTF8, "application/json"),
-            };
-            req.Headers.Add("x-api-key", _apiKey);
-            req.Headers.Add("anthropic-version", AnthropicVersion);
+            string json = body.ToString(Formatting.None);
+            HttpResult result = await HttpRetry.SendAsync(
+                _http,
+                () =>
+                {
+                    HttpRequestMessage req = new HttpRequestMessage(HttpMethod.Post, Endpoint)
+                    {
+                        Content = new StringContent(json, Encoding.UTF8, "application/json"),
+                    };
+                    req.Headers.Add("x-api-key", _apiKey);
+                    req.Headers.Add("anthropic-version", AnthropicVersion);
+                    return req;
+                },
+                ct,
+                msg => _log.Warn($"Anthropic API: {msg}"));
 
-            using (HttpResponseMessage resp = await _http.SendAsync(req, ct))
-            {
-                string text = await resp.Content.ReadAsStringAsync();
-                if (!resp.IsSuccessStatusCode)
-                    throw new Exception($"Anthropic API {(int)resp.StatusCode}: {text}");
-                return JObject.Parse(text);
-            }
+            if (!result.IsSuccess)
+                throw new Exception($"Anthropic API {result.StatusCode}: {result.Body}");
+            return JObject.Parse(result.Body);
         }
 
         // Adds cache_control to the last content block of the most recently

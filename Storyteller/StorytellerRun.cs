@@ -11,7 +11,9 @@ namespace CityStoryMod.Storyteller
     //                         (used when the prompt panel's command dropdown
     //                         picks a slash command)
     //   BuildFreeForm(text) — uses the given text directly as the user prompt
-    //                         (used by the in-game prompt panel)
+    //                         (used by the in-game prompt panel); on API
+    //                         providers this continues the previous chat
+    //                         prompt's conversation when one is parked
     //
     // Both wire the Conversation through Mod.Storyteller.AttachConversation so
     // dispatcher event subscribers (e.g. PromptUISystem) see the streaming
@@ -29,7 +31,7 @@ namespace CityStoryMod.Storyteller
         public static StorytellerDispatcher.RunFunc BuildFreeForm(string userPrompt, ILog log)
         {
             return (CancellationToken ct) => RunWithProvider(
-                cityDir => AgentLoop.RunPromptAsync(BuildConversation(log), cityDir, userPrompt, log, ct),
+                cityDir => RunChatPromptAsync(cityDir, userPrompt, log, ct),
                 // CLI runner takes the prompt as the -p argument verbatim.
                 cliRun: (cityDir) => ClaudeCliRunner.RunPromptAsync(cityDir, userPrompt, log, ct),
                 log);
@@ -74,11 +76,66 @@ namespace CityStoryMod.Storyteller
             return await apiRun(cityDir);
         }
 
-        // Picks the right Conversation subclass for the configured API provider
-        // and registers it with the dispatcher so streaming events flow out to
-        // UI subscribers. Throws on unknown provider — callers should have
-        // routed CLI separately before reaching this.
+        // A prompt typed into the chat panel. Unlike the command runs above,
+        // this continues the previous chat prompt's conversation when there is
+        // one, so a follow-up ("make her older", "why did you pick that
+        // name?") has the context it refers to — matching what `--continue`
+        // gives the CLI path.
+        //
+        // Only chat prompts resume. The autonomous runs (/story-driven,
+        // /events-resolve) fire every few minutes, and threading them through
+        // one transcript would re-send an ever-growing history on each; they
+        // start cold and leave the parked chat session untouched.
+        //
+        // The conversation is parked again only after a clean finish. A run
+        // that failed, was cancelled, hit the hop cap or was cut off can leave
+        // the transcript in a state the provider would reject, so the next
+        // prompt starts fresh instead.
+        static async Task<RunResult> RunChatPromptAsync(
+            string cityDir, string userPrompt, ILog log, CancellationToken ct)
+        {
+            StorytellerDispatcher dispatcher = Mod.Storyteller;
+            if (dispatcher == null)
+                return await AgentLoop.RunPromptAsync(NewConversation(log), cityDir, userPrompt, log, ct);
+
+            string key = SessionKey(Mod.Settings, cityDir);
+            Conversation conv = dispatcher.TakeApiSession(key, out int generation);
+            if (conv != null && !conv.CanResume)
+            {
+                log.Info($"Chat session not resumed (~{conv.LastContextTokens} tokens of context; limit {conv.MaxResumeContextTokens}). Starting fresh.");
+                conv = null;
+            }
+            if (conv == null) conv = NewConversation(log);
+            dispatcher.AttachConversation(conv);
+
+            RunResult result = await AgentLoop.RunPromptAsync(conv, cityDir, userPrompt, log, ct);
+            if (result.Success && conv.CanResume)
+                dispatcher.StoreApiSession(key, conv, generation);
+            return result;
+        }
+
+        // Everything that must match for a parked conversation to be reused.
+        static string SessionKey(Settings s, string cityDir)
+        {
+            return string.Join("|",
+                s.Provider.ToString(),
+                s.Model ?? "",
+                s.Provider == LlmProvider.Ollama ? (s.OllamaBaseUrl ?? "") : "",
+                System.IO.Path.GetFullPath(cityDir));
+        }
+
+        // A fresh conversation, registered with the dispatcher so streaming
+        // events flow out to UI subscribers.
         static Conversation BuildConversation(ILog log)
+        {
+            Conversation conv = NewConversation(log);
+            return Mod.Storyteller?.AttachConversation(conv) ?? conv;
+        }
+
+        // Picks the right Conversation subclass for the configured API
+        // provider. Throws on unknown provider — callers should have routed
+        // CLI separately before reaching this.
+        static Conversation NewConversation(ILog log)
         {
             Settings s = Mod.Settings;
             Conversation conv;
@@ -99,7 +156,7 @@ namespace CityStoryMod.Storyteller
                 default:
                     throw new System.InvalidOperationException($"Unknown provider: {s.Provider}");
             }
-            return Mod.Storyteller?.AttachConversation(conv) ?? conv;
+            return conv;
         }
     }
 }
