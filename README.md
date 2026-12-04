@@ -153,7 +153,10 @@ Still null / empty (next-up targets): per-citizen wealth tier, `trade.imports/ex
 |---|---|
 | `Mod.cs` | `IMod` entry point. Registers ECS systems and settings. |
 | `Settings.cs`, `Locale.cs` | Options UI bindings + en-US strings. |
-| `Systems/ExportSystem.cs` | Tick loop, hotkey, ECS queries, JSON snapshot writer. |
+| `Systems/ExportSystem.cs` | Tick loop, hotkey, export triggers, snapshot assembly, city-folder handling. |
+| `Systems/Collectors/` | One class per snapshot block (citizens, buildings, pollution, land value, services, …) reading the ECS through a shared `CityContext`. |
+| `Systems/Requests/` | The storyteller's write-back channels: civic-building naming and Custom Chirps. |
+| `Snapshot/` | Pure C# snapshot logic — the `diff` block, retention, in-game calendar. Unit-tested. |
 | `Systems/PromptUISystem.cs` | C#↔React bridge — registers ValueBindings (messages, commands, canon tree) and TriggerBindings (submit prompt, cancel run). |
 | `TemplateScaffolder.cs` | Per-file sync between embedded `template/` and each city dir, manifest-driven. |
 | `TextUtils.cs`, `PathUtils.cs` | Pure C# helpers (frontmatter parser, PATH lookup) — linked into the test project. |

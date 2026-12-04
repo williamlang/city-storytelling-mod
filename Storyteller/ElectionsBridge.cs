@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
+using CityStoryMod.Snapshot;
 using Colossal.Logging;
 using Game.Modding;
 using Game.SceneFlow;
@@ -98,26 +99,10 @@ namespace CityStoryMod.Storyteller
         public static bool IsAvailable { get { EnsureResolved(); return _available; } }
         public static string Version { get { EnsureResolved(); return _version; } }
 
-        // Slim, comparable summary of the politics state — retained by
-        // ExportSystem between exports so the diff block can surface
-        // transitions (stage change, election concluded, new mayor) without
-        // re-reading the previous snapshot file.
-        public struct Summary
-        {
-            public bool Present;
-            public string Stage;
-            public string MayorName;
-            public int MayorPartyIndex;
-            public int ElectionYear;
-            public int ElectionMonth;
-            public int WinnerIndex;     // victoryPartyWinnerIndex, -1 when unset
-            public string WinnerName;
-        }
-
         public sealed class Reading
         {
             public object Block;        // serialized as snapshot.politics
-            public Summary Diffable;    // fed to ExportSystem.ComputeDiff
+            public PoliticsSummary Diffable;    // fed to SnapshotDiff
         }
 
         // Reads the live ElectionState singleton. Returns null when Elections
@@ -285,7 +270,7 @@ namespace CityStoryMod.Storyteller
                 integrity = integrity,
             };
 
-            var summary = new Summary
+            var summary = new PoliticsSummary
             {
                 Present = true,
                 Stage = stage,

@@ -155,6 +155,7 @@ Test what we can without mocking Unity:
 - Subprocess helpers (`ClaudeCliRunner.ResolveClaudeExe` with mockable PATH)
 - JSON request-body shape for LLM providers (assert against fixture JSON)
 - Pure value types (`RunResult`, etc.)
+- Snapshot logic that doesn't touch the ECS (`Snapshot/SnapshotDiff`, retention, calendar, labels) — assert on the serialized JSON, since that is the contract the agent reads
 
 Don't try to test Unity-coupled code (`ExportSystem.Export`, anything `EntityManager`-bound, save-load detection, ECS query construction) — the mock infrastructure is more code than the SUT and breaks on every CS2 patch. In-game verification (edit → quit CS2 → build → relaunch → load save) carries that load.
 
@@ -166,6 +167,7 @@ Working end-to-end. Schema **v0.3**. Mod and agent together produce a city's fou
 
 What's wired up:
 - Project structure: `CityStoryMod.csproj`, `Mod.cs` (IMod), `Settings.cs`, `Properties/PublishConfiguration.xml`, `Systems/ExportSystem.cs`. Builds via the Paradox toolchain; auto-deploys to the local Mods folder.
+- **Export pipeline layout.** `Systems/ExportSystem.cs` owns only the *when* (triggers, gates, clock heartbeat) and the snapshot assembly + city-folder handling. Each snapshot block is read by a collector in `Systems/Collectors/` (they share ECS access through `CityContext`; `DistrictIndex` resolves a building's district name once per export). The storyteller's write-back channels (`naming-requests.json`, `chirp-requests.json`) live in `Systems/Requests/`, and the deferred Carto run in `Systems/CartoExportRunner.cs`. Everything that needs no game types is pure C# and unit-tested: `Snapshot/` (the `diff` block, retention, in-game calendar, label mappings), `SessionStub.cs`, `CityRename.cs`. New snapshot fields go in a collector; new comparison logic goes in `Snapshot/SnapshotDiff.cs` with a test.
 - Mod registers a Settings sidebar entry in CS2 Options with localized labels (en-US). Settings: `ExportEnabled` toggle, `IntervalMinutes` slider, `AutoSessionStartOnSaveLoad`.
 - `ExportSystem : GameSystemBase` registered into `SystemUpdatePhase.UIUpdate` (ticks under pause). Three export triggers: **Ctrl+Shift+E** hotkey, wall-clock interval, and save-load edge.
 - **Snapshot v0.3** — emits `map.*`, `city.*`, `demographics`, `district_zones`, `outside_connections`, `water_sources`, and a full `diff` block. See [`docs/snapshot-schema.md`](docs/snapshot-schema.md).
