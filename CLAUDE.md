@@ -144,7 +144,9 @@ The raw `GeoJSON/` and `GeoTIFF/` files stay on disk as the source of truth, but
 
 ### First-Carto-on-new-city auto-trigger
 
-When `ExportSystem` detects a new city (no `<cityDir>/carto/` directory yet) on a save-load edge, it auto-fires `RequestCartoExport` so the storyteller has spatial context the first time the player opens Claude Code against the dir. Without this the agent's first run would see only the snapshot's empty city stats. See `ExportSystem.Export` for the latch.
+When `ExportSystem` detects a new city (no `<cityDir>/carto/processed/` directory yet) on a save-load edge, it auto-fires `RequestCartoExport` so the storyteller has spatial context the first time the player opens Claude Code against the dir. Without this the agent's first run would see only the snapshot's empty city stats. See `ExportSystem.Export` for the latch.
+
+Every automatic Carto export (this one, the map auto-refresh interval, slash-command refreshes) goes through `Storyteller/CartoExportGuard.cs` first. Carto ships precompiled Burst code, and a build older than the current game can crash CS2 natively inside its export, so the guard holds automatic exports back when Carto's DLL predates `Game.dll` or when the last export with this Carto + game pairing never returned (marker in `ModsData/CityStoryMod/carto-guard.json`). The Refresh map button always runs, and one export that returns clears the pairing.
 
 ## Testing
 
@@ -173,7 +175,7 @@ What's wired up:
 - **Snapshot v0.3** — emits `map.*`, `city.*`, `demographics`, `district_zones`, `outside_connections`, `water_sources`, and a full `diff` block. See [`docs/snapshot-schema.md`](docs/snapshot-schema.md).
 - **Carto peer-mod integration** via `Storyteller/CartoBridge.cs` (reflective, no compile-time dependency on Carto.dll). Requests `Area + Building + Network + Raster` systems → `District + Building + MapTile + Road` features, plus `Elevation + Depth` GeoTIFFs.
 - **`CartoProcessor`** turns the raw GeoJSON + GeoTIFF output into storyteller-facing markdown chunks (see "Output format" above). Includes a minimal Int16 TIFF reader (`Storyteller/GeoTiffReader.cs`), stdev-based terrain classifier, coastline extractor with complexity ratio, and per-quadrant water/coast distribution analysis.
-- **First-Carto-on-new-city auto-trigger.** New city detected via `!Directory.Exists("<dir>/carto")` on the save-load edge → `RequestCartoExport()` queued before the agent ever opens the folder.
+- **First-Carto-on-new-city auto-trigger.** New city detected via `!Directory.Exists("<dir>/carto/processed")` on the save-load edge → `RequestCartoExport()` queued before the agent ever opens the folder.
 - **Founding flow on the agent side** — `template/.claude/commands/new-city.md` reads spatial data first (snapshot.map.* + carto/processed/*) as the primary anchor, and reads `carto/processed/map.png` (the mod-generated combined topographic image — a raster the agent can actually see, replacing the former multi-MB SVG that came back as XML text) as its secondary visual signal. No player-supplied screenshot needed. Premise inference in `template/CLAUDE.md` lists spatial signals as priority-2 inputs.
 - **Storyteller window UI** with map/canon/refresh-map buttons (`Systems/PromptUISystem.cs` + `UI/src/mods/storyteller/`).
 - **`clock.json` heartbeat + instance pointers.** `ExportSystem.WriteClockFile` rewrites `<cityDir>/clock.json` every ~10 s with the live in-world date *and* the two paths the agent would otherwise glob for — `latest_snapshot`, `open_session` (null when none is open) — plus `bootstrapped`. Resolvers live in `Storyteller/CityPointers.cs` (pure C#, unit-tested); the template docs point every opener at them so a cold `claude -p` response costs ~2 batched round-trips instead of ~6 sequential ones. Not part of the snapshot schema — no version bump.

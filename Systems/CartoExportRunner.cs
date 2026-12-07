@@ -49,6 +49,12 @@ namespace CityStoryMod.Systems
         // EntityManager) are main-thread-only, so true async isn't possible.
         string _pendingCartoDir;
 
+        // Built on first use, once CartoBridge has resolved Carto.
+        CartoExportGuard _guard;
+        // The player is told once per CS2 launch why automatic exports are
+        // paused; later skips (e.g. each map auto-refresh interval) only log.
+        bool _guardAlertShown;
+
         public CartoExportRunner(PromptUISystem promptUI)
         {
             _promptUI = promptUI;
@@ -59,13 +65,19 @@ namespace CityStoryMod.Systems
         // synchronous pipeline then runs from DrainPending on the next
         // OnUpdate. Ignored when Carto isn't installed, no city dir is known
         // yet, or an export is already queued.
-        public void Request()
+        //
+        // `automatic` is true for every export the player didn't explicitly
+        // ask for (new city, map auto-refresh, slash-command refreshes). Those
+        // are skipped while CartoExportGuard considers this Carto build a
+        // crash risk; the Refresh map button passes false and always runs.
+        public void Request(bool automatic)
         {
             if (!CartoBridge.IsAvailable)
             {
                 _log.Info("RequestCartoExport: Carto unavailable; ignoring.");
                 return;
             }
+            if (automatic && !AutomaticExportAllowed()) return;
             string cityDir = Mod.LastExportedCityDir;
             if (string.IsNullOrEmpty(cityDir))
             {
@@ -92,7 +104,13 @@ namespace CityStoryMod.Systems
             try
             {
                 var sw = System.Diagnostics.Stopwatch.StartNew();
+                // Bracket the call with the guard's marker. If Carto takes the
+                // process down, the marker stays at "started" and the next
+                // launch holds back automatic exports instead of crashing again.
+                CartoExportGuard guard = Guard();
+                guard.MarkStarted();
                 var carto = CartoBridge.TryExport(dir, _log);
+                guard.MarkReturned();
                 sw.Stop();
                 if (carto == null)
                 {
@@ -143,6 +161,44 @@ namespace CityStoryMod.Systems
             {
                 _promptUI?.SetCartoExporting(false);
             }
+        }
+
+        CartoExportGuard Guard()
+        {
+            if (_guard != null) return _guard;
+
+            string stateFile = Path.Combine(EnvPath.kUserDataPath, "ModsData", nameof(CityStoryMod), "carto-guard.json");
+            string cartoDll = CartoBridge.AssemblyPath;
+            string gameDll = Path.Combine(Application.dataPath, "Managed", "Game.dll");
+            DateTime cartoWritten = CartoExportGuard.WriteTimeUtc(cartoDll);
+            DateTime gameWritten = CartoExportGuard.WriteTimeUtc(gameDll);
+            _log.Info($"Carto guard: Carto {CartoBridge.Version} at {cartoDll ?? "(unknown path)"} written {Describe(cartoWritten)}; Game.dll written {Describe(gameWritten)}.");
+
+            _guard = new CartoExportGuard(stateFile, CartoBridge.Version, cartoWritten, gameWritten);
+            return _guard;
+        }
+
+        static string Describe(DateTime utc) =>
+            utc == default(DateTime) ? "(unknown)" : utc.ToString("yyyy-MM-dd HH:mm") + "Z";
+
+        bool AutomaticExportAllowed()
+        {
+            CartoGuardVerdict verdict = Guard().CheckAutomatic();
+            if (verdict == CartoGuardVerdict.Allow) return true;
+
+            string why = verdict == CartoGuardVerdict.CrashedLastTime
+                ? "The last Carto map export never finished — the game most likely crashed during it."
+                : "Carto has not been updated since the game's last update, and an out-of-date Carto can crash the game.";
+            _log.Warn($"RequestCartoExport: automatic export skipped ({verdict}). {why}");
+
+            if (!_guardAlertShown)
+            {
+                _guardAlertShown = true;
+                _promptUI?.ShowAlert(
+                    why + " Automatic map exports are paused until Carto is updated. "
+                    + "To try anyway, save your game first, then press Refresh map.");
+            }
+            return false;
         }
     }
 }

@@ -57,8 +57,9 @@ namespace CityStoryMod.Snapshot
     // where "what just happened in the city" lives.
     //
     // Holds the previous export's facts in memory, so the baseline resets on
-    // mod reload (CS2 launch). Cross-session diffs would need the last
-    // on-disk snapshot read back on first export.
+    // mod reload (CS2 launch), and ExportSystem calls Reset on every save
+    // load. Cross-session diffs would need the last on-disk snapshot read
+    // back on first export.
     //
     // No game types in here on purpose: the comparison is the part of the
     // export that can be unit-tested, so it lives apart from the ECS code
@@ -75,6 +76,15 @@ namespace CityStoryMod.Snapshot
             object diff = _previous != null ? Compute(_previous, current) : null;
             _previous = current;
             return diff;
+        }
+
+        // Drops the baseline, so the next Advance returns null. Called when a
+        // save is loaded: the loaded world is a different city, or the same
+        // city at another point in time, and a comparison across that edge
+        // would report the whole difference as demolition and construction.
+        public void Reset()
+        {
+            _previous = null;
         }
 
         public static object Compute(SnapshotFacts previous, SnapshotFacts current)

@@ -526,8 +526,9 @@ Notes:
   },
 
   "diff": {
-    // null on the first snapshot of a session (no prior to compare against);
-    // populated thereafter. Carries temporal change relative to the previous
+    // null on the first snapshot after each save load (no prior to compare
+    // against — the baseline never carries across a load); populated
+    // thereafter. Carries temporal change relative to the previous
     // snapshot — this is the "what just happened" feed for the storyteller.
     "since_snapshot_id": "snapshot-1779235454",
     "since_captured_at_ingame": "2026-01-10",
@@ -550,7 +551,7 @@ Notes:
     // v0.4 — per-district demolition + construction counts, separated by
     // zone-type. Stories about displacement and gentrification need both
     // sides of the churn, not just the net change in `district_zone_deltas`.
-    // null on the first snapshot of a session; populated thereafter.
+    // null on the first snapshot after a save load; populated thereafter.
     "building_churn": {
       "total_demolished": 14,
       "total_constructed": 22,

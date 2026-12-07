@@ -46,6 +46,7 @@ namespace CityStoryMod.Storyteller
         static bool _resolved;
         static bool _available;
         static string _version;
+        static string _assemblyPath;
 
         // Resolved Carto types — kept around so BuildOptions can construct
         // value-typed dictionary keys and enum values without re-probing on
@@ -106,6 +107,18 @@ namespace CityStoryMod.Storyteller
             {
                 EnsureResolved();
                 return _version;
+            }
+        }
+
+        // Where the loaded Carto.dll lives on disk, or null if that couldn't
+        // be determined. CartoExportGuard reads its write time to tell a Carto
+        // that predates the current game build.
+        public static string AssemblyPath
+        {
+            get
+            {
+                EnsureResolved();
+                return _assemblyPath;
             }
         }
 
@@ -314,6 +327,7 @@ namespace CityStoryMod.Storyteller
                 if (mod.name != null && mod.name.StartsWith(CartoAssemblyName, StringComparison.Ordinal))
                 {
                     asm = mod.asset?.assembly;
+                    _assemblyPath = ResolveAssemblyPath(mod.asset?.path, asm);
                     break;
                 }
             }
@@ -423,6 +437,23 @@ namespace CityStoryMod.Storyteller
             _version = version;
             _available = true;
             Mod.Log?.Info($"CartoBridge: detected Carto {_version}; geography exports enabled.");
+        }
+
+        // The mod asset's path is the DLL for every install kind seen so far
+        // (subscribed and local); Assembly.Location is the fallback in case a
+        // future game build reports something else there.
+        static string ResolveAssemblyPath(string assetPath, Assembly asm)
+        {
+            try
+            {
+                if (!string.IsNullOrEmpty(assetPath) && System.IO.File.Exists(assetPath)) return assetPath;
+                string location = asm?.Location;
+                if (!string.IsNullOrEmpty(location) && System.IO.File.Exists(location)) return location;
+            }
+            catch
+            {
+            }
+            return null;
         }
 
         static void LogIncompatible(string version, string detail)

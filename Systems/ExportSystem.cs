@@ -292,6 +292,10 @@ namespace CityStoryMod.Systems
                 // last session. The recompute reads settings.json after Export
                 // sets LastExportedCityDir below.
                 _promptUI?.NotifySaveLoadEdge();
+                // The diff baseline belongs to whatever was loaded before this
+                // edge. Drop it so this load's first snapshot carries no diff
+                // instead of one against a different city or an earlier save.
+                _diff.Reset();
             }
 
             bool ctrl = Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.RightControl);
@@ -346,7 +350,7 @@ namespace CityStoryMod.Systems
             {
                 _lastMapRefreshUtc = DateTime.UtcNow;
                 _log.Info($"Map auto-refresh interval elapsed ({settings.MapRefreshMinutes}m); requesting Carto export.");
-                RequestCartoExport();
+                RequestCartoExport(automatic: true);
             }
         }
 
@@ -455,15 +459,20 @@ namespace CityStoryMod.Systems
             MigrateRenamedCityDir(dir, citySlug, snapshot.CityName, triggeredBy);
 
             // New-city detection: latched BEFORE we create the city dir. The
-            // first Carto export will create <dir>/carto/ as a side-effect, so
-            // checking the carto subdir's absence here gives "first export
-            // for this city" semantics that survive across CS2 launches.
+            // first Carto export that completes leaves <dir>/carto/processed/
+            // behind (written by CartoProcessor), so its absence here gives
+            // "no spatial data for this city yet" semantics that survive
+            // across CS2 launches. Checking processed/ rather than carto/
+            // matters when an export dies or is held back by CartoExportGuard:
+            // Carto creates the bare carto/ dir before doing any work, and
+            // keying on that would leave the city without its first export
+            // for good.
             // Latch is consumed below to gate the auto-Carto trigger so a
             // mid-session interval export of an already-scaffolded city
             // doesn't re-trigger Carto. Evaluated AFTER the rename migration
             // so a migrated city (which has a populated carto/ from before)
             // doesn't trigger the new-city flow.
-            bool isNewCity = !Directory.Exists(Path.Combine(dir, "carto"));
+            bool isNewCity = !Directory.Exists(Path.Combine(dir, "carto", "processed"));
 
             Directory.CreateDirectory(dir);
             EnsureCityScaffolded(dir);
@@ -520,8 +529,8 @@ namespace CityStoryMod.Systems
             // re-run Carto (the storyteller-window button covers that case).
             if (triggeredBy == "save-load" && isNewCity && CartoBridge.IsAvailable)
             {
-                _log.Info("New city detected (no carto/ dir yet); auto-triggering first Carto export for storytelling context.");
-                RequestCartoExport();
+                _log.Info("No processed Carto data for this city yet; auto-triggering first Carto export for storytelling context.");
+                RequestCartoExport(automatic: true);
             }
 
             // Otherwise: Carto exports are NOT on the snapshot cadence —
@@ -597,7 +606,7 @@ namespace CityStoryMod.Systems
             long unixTs = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
             string snapshotId = $"snapshot-{unixTs}";
 
-            // Diff is null on the first snapshot of a session (no prior to
+            // Diff is null on the first snapshot after a save load (no prior to
             // compare against); populated thereafter. Advance also makes this
             // export the baseline the next one is compared to.
             object diff = _diff.Advance(new SnapshotFacts
@@ -785,9 +794,11 @@ namespace CityStoryMod.Systems
         }
 
         // Queues a Carto export for the next tick. Called from PromptUISystem
-        // when the player clicks Refresh map in the storyteller window, and
-        // from the new-city and map auto-refresh triggers in this system.
-        public void RequestCartoExport() => _carto.Request();
+        // when the player clicks Refresh map in the storyteller window
+        // (automatic: false), and from the new-city, map auto-refresh, and
+        // slash-command triggers (automatic: true), which CartoExportGuard
+        // may hold back — see CartoExportRunner.Request.
+        public void RequestCartoExport(bool automatic) => _carto.Request(automatic);
 
         // Syncs the city dir with the embedded template/ tree. Unlike the old
         // one-shot scaffolder, this runs on every export and migrates

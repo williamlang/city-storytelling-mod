@@ -45,12 +45,21 @@ Ghostwriter is MIT-licensed. Source, issue tracker, and developer docs at github
   <Tag Value="Code Mod" />
   <Thumbnail Value="Properties/Thumbnail.png" />
   <AccessLevel Value="Public" />
-  <ModVersion Value="0.7.4" />
+  <ModVersion Value="0.8.0" />
   <GameVersion Value="1.7.*" />
   <Dependency Id="87428" />
   <ExternalLink Type="github" Url="https://github.com/williamlang/city-storytelling-mod" />
   <ExternalLink Type="discord" Url="https://discord.com/channels/1024242828114673724/1513346547717378209/1513346547717378209" />
   <ChangeLog>
-**0.7.4** &#8212; Rebuilt for the latest patch.
+**0.8.0** &#8212; A sturdier ghostwriter.
+
+* **Chat remembers the conversation.** Follow-up messages in the panel continue from what was just said instead of starting cold. Clearing the chat or switching provider, model, or city starts fresh. API providers only, not Ollama.
+* **Fewer failed runs.** Rate limits, overloaded servers, and dropped connections are retried automatically on Anthropic, OpenAI, and Gemini. Timeouts are now reported as timeouts.
+* **No more half-written files.** A reply cut off by the output limit is no longer saved as an empty or truncated file. The ghostwriter also edits and appends to story files now, rather than rewriting them whole.
+* **Safer after game updates.** If Carto has not been updated since the last game patch, Ghostwriter pauses its automatic map exports instead of risking a crash when you start or load a city. The Refresh map button still works.
+* **Fixed:** the first snapshot after loading a save no longer reports changes against the previously loaded save.
+* **Fixed:** a new city whose first map export did not finish now retries it on the next load.
+* **Fixed:** a blocked Gemini response is reported as a refusal instead of an error.
+* The default Anthropic model for new installs is now `claude-opus-5-5`, with a longer reply limit.
   </ChangeLog>
 </Publish>

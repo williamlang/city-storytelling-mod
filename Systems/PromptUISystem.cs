@@ -683,7 +683,7 @@ namespace CityStoryMod.Systems
             if (cartoCommand != null && _cartoRefreshingCommands.Contains(cartoCommand))
             {
                 _log.Info($"Run '{runName}': /{cartoCommand} triggers a Carto refresh.");
-                World.GetExistingSystemManaged<ExportSystem>()?.RequestCartoExport();
+                World.GetExistingSystemManaged<ExportSystem>()?.RequestCartoExport(automatic: true);
             }
             return dispatcher.Start(runName, runFunc);
         }
@@ -747,7 +747,8 @@ namespace CityStoryMod.Systems
         void OnRefreshGeography()
         {
             _log.Info("OnRefreshGeography trigger received from UI.");
-            World.GetExistingSystemManaged<ExportSystem>()?.RequestCartoExport();
+            // The one explicit request: bypasses CartoExportGuard.
+            World.GetExistingSystemManaged<ExportSystem>()?.RequestCartoExport(automatic: false);
         }
 
         // Camera fly-to from a clicked coordinate sigil in the chat. The UI
@@ -823,7 +824,7 @@ namespace CityStoryMod.Systems
                 && !Directory.Exists(Path.Combine(cityDir, "carto", "processed"))
                 && CartoBridge.IsAvailable)
             {
-                World.GetExistingSystemManaged<ExportSystem>()?.RequestCartoExport();
+                World.GetExistingSystemManaged<ExportSystem>()?.RequestCartoExport(automatic: true);
             }
         }
 

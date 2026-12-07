@@ -75,6 +75,19 @@ namespace CityStoryMod.Tests
         }
 
         [Fact]
+        public void a_reset_drops_the_baseline_so_a_loaded_save_is_not_diffed_against_the_last_one()
+        {
+            var differ = new SnapshotDiff();
+            differ.Advance(Facts("snapshot-1"));
+
+            differ.Reset();
+
+            differ.Advance(Facts("snapshot-2")).Should().BeNull();
+            JObject third = JObject.FromObject(differ.Advance(Facts("snapshot-3")));
+            third.Value<string>("since_snapshot_id").Should().Be("snapshot-2");
+        }
+
+        [Fact]
         public void reports_what_it_was_compared_against_and_the_days_elapsed()
         {
             JObject diff = Diff(Facts("snapshot-1", "2026-03-01"), Facts("snapshot-2", "2026-03-15"));
