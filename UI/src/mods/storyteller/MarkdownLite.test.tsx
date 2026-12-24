@@ -99,3 +99,34 @@ describe("MarkdownLite link rendering", () => {
     expect(links.length).toBe(2);
   });
 });
+
+describe("MarkdownLite underscores", () => {
+  const html = (text: string) => render(<MarkdownLite>{text}</MarkdownLite>).container;
+
+  it("leaves underscores inside words as written", () => {
+    const c = html("the file one_two_three and Åsa_b_ö stay");
+    expect(c.querySelector("em")).toBeNull();
+    expect(c.textContent).toBe("the file one_two_three and Åsa_b_ö stay");
+  });
+
+  it("still italicizes at word edges, next to punctuation", () => {
+    const c = html("_first_ and (_second_), then _a whole phrase._");
+    expect(Array.from(c.querySelectorAll("em"), (e) => e.textContent)).toEqual([
+      "first", "second", "a whole phrase.",
+    ]);
+  });
+});
+
+describe("MarkdownLite block quotes", () => {
+  it("keeps each source line on its own line, with inline formatting", () => {
+    const { container } = render(
+      <MarkdownLite>{"> Options:\n> 1. **Rezone** the yard\n>\n> 2. Wait"}</MarkdownLite>
+    );
+    const lines = container.querySelectorAll("blockquote > div");
+    expect(Array.from(lines, (l) => l.textContent)).toEqual([
+      "Options:", "1. Rezone the yard", "\u00a0", "2. Wait",
+    ]);
+    expect(lines[1].querySelector("strong")?.textContent).toBe("Rezone");
+    expect(lines[1].hasAttribute("cohinline")).toBe(true);
+  });
+});

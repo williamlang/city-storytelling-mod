@@ -128,8 +128,16 @@ export function MarkdownLite({ children, onLinkClick, onMapGoto }: MarkdownLiteP
         quoteLines.push(lines[i].replace(/^\s*>\s?/, ""));
         i++;
       }
+      // One block per source line: agents put numbered options in quotes,
+      // which joining would run together. A blank line keeps its height.
       blocks.push(
-        <blockquote key={blocks.length} {...cohinline}>{renderInline(quoteLines.join(" "), onLinkClick, onMapGoto)}</blockquote>
+        <blockquote key={blocks.length}>
+          {quoteLines.map((q, n) => (
+            <div key={n} {...cohinline}>
+              {q.trim() ? renderInline(q, onLinkClick, onMapGoto) : "\u00a0"}
+            </div>
+          ))}
+        </blockquote>
       );
       continue;
     }
@@ -179,8 +187,11 @@ function renderInline(
   //   6: full *italic 7: italic text
   //   8: full _italic 9: italic text
   //  10: full code   11: code text
+  //
+  // An underscore only marks italics at the edge of a word, so names like
+  // one_two_three stay as written.
   const pattern =
-    /(\[([^\]]+)\]\(([^)]+)\))|(\*\*([^*]+)\*\*)|(\*([^*]+)\*)|(_([^_]+)_)|(`([^`]+)`)/g;
+    /(\[([^\]]+)\]\(([^)]+)\))|(\*\*([^*]+)\*\*)|(\*([^*]+)\*)|((?<![\p{L}\p{N}_])_([^_]+)_(?![\p{L}\p{N}_]))|(`([^`]+)`)/gu;
   const out: React.ReactNode[] = [];
   let lastIndex = 0;
   let match: RegExpExecArray | null;

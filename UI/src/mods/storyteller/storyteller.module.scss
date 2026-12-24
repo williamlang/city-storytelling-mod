@@ -39,7 +39,6 @@
   display: flex;
   flex-direction: column;
   padding: 10rem 12rem;
-  gap: 8rem;
 }
 
 // Triangular grip in the panel's SE corner. Sized for easy mouse targeting;
@@ -108,7 +107,7 @@
 // rejects every scrollbar-styling property — neither ::-webkit-scrollbar
 // pseudos nor scrollbar-color/scrollbar-width work. Everything below
 // uses explicit margins to space flex children, and scrollable regions
-// pair the .chat element with a JS-driven thumb (see ChatScrollIndicator).
+// pair the scroller with a JS-driven thumb (see ScrollIndicator.tsx).
 .inbox {
   display: flex;
   flex-direction: row;
@@ -117,6 +116,7 @@
   background: rgba(120, 90, 40, 0.18);
   border: 1px solid rgba(220, 180, 80, 0.32);
   border-radius: 6rem;
+  margin-top: 8rem;
 }
 
 .inboxLabel {
@@ -169,8 +169,6 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   max-width: 240rem;
-  // Explicit margin in lieu of .inboxCard's removed `gap: 3rem`
-  // (Coherent UI ignores flex gap — see project memory).
   margin-bottom: 3rem;
 }
 
@@ -184,10 +182,14 @@
   display: flex;
   flex-grow: 1;
   flex-shrink: 1;
-  flex-basis: 0;
+  // Not 0: the panel has only a max-height until it is resized, and a zero
+  // basis would collapse the body to nothing.
+  flex-basis: auto;
   flex-direction: row;
   align-items: stretch;
+  min-width: 0;
   min-height: 0;
+  margin-top: 8rem;
 }
 
 .main {
@@ -216,7 +218,6 @@
   padding-left: 12rem;
   display: flex;
   flex-direction: column;
-  gap: 6rem;
   min-height: 0;
 }
 
@@ -233,13 +234,32 @@
 // content viewer at the bottom when something is selected. Both share
 // the sidebar's vertical space — the tree grows when no file is open,
 // shrinks to max-height when one is.
-.canonTree {
-  flex: 1;
+// Holds the tree and its scroll indicator.
+.canonTreeWrap {
+  position: relative;
+  flex-grow: 1;
+  flex-shrink: 1;
+  flex-basis: auto;
   min-height: 60rem;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  margin-top: 6rem;
+}
+
+.canonTree {
+  flex-grow: 1;
+  flex-shrink: 1;
+  flex-basis: auto;
+  min-height: 0;
   overflow-y: auto;
   display: flex;
   flex-direction: column;
-  gap: 6rem;
+}
+
+// Sits in the panel's right padding, so the tree keeps its full width.
+.canonTrack.canonTrack {
+  right: -11rem;
 }
 
 .canonEmpty {
@@ -259,12 +279,15 @@
 .canonGroup {
   display: flex;
   flex-direction: column;
+
+  & + & {
+    margin-top: 6rem;
+  }
 }
 
 .canonGroupHeader {
   display: flex;
   align-items: center;
-  gap: 6rem;
   width: 100%;
   background: transparent;
   border: 0;
@@ -283,14 +306,21 @@
 }
 
 .canonGroupCaret {
-  font-size: 8rem;
-  color: rgba(230, 238, 247, 0.55);
+  display: flex;
   flex-shrink: 0;
   width: 8rem;
 }
 
+.caretIcon {
+  display: block;
+  width: 8rem;
+  height: 8rem;
+  flex-shrink: 0;
+}
+
 .canonGroupName {
   flex: 1;
+  margin-left: 6rem;
 }
 
 .canonGroupCount {
@@ -300,6 +330,7 @@
   padding: 1rem 6rem;
   font-size: 9rem;
   font-weight: 600;
+  margin-left: 6rem;
 }
 
 .canonGroupBody {
@@ -395,6 +426,13 @@
   }
 }
 
+// Holds the body and its scroll indicator. `block`, because the game makes
+// divs flex rows.
+.fileModalBodyWrap {
+  position: relative;
+  display: block;
+}
+
 .fileModalBody {
   max-height: 500rem;       // explicit, NOT flex-derived. Body owns
                             // its own scroll viewport regardless of
@@ -450,6 +488,11 @@
       background: transparent;
       padding: 0;
     }
+  }
+
+  // One per source line of a quote.
+  blockquote div {
+    display: block;
   }
 
   blockquote {
@@ -553,7 +596,6 @@
 
 .fileFrontmatterRow {
   display: flex;
-  gap: 12rem;
   padding: 3rem 0;
   border-bottom: 1px solid rgba(255, 255, 255, 0.06);
 
@@ -570,7 +612,7 @@
 }
 
 .fileFrontmatterValue {
-  margin: 0;
+  margin: 0 0 0 12rem;
   flex: 1;
   color: rgba(230, 238, 247, 0.92);
   word-break: break-word;
@@ -657,14 +699,13 @@
 .cartoBanner {
   display: flex;
   align-items: center;
-  gap: 6rem;
   background: rgba(80, 140, 220, 0.16);
   border: 1px solid rgba(80, 140, 220, 0.4);
   border-radius: 4rem;
   color: rgba(230, 238, 247, 0.85);
   font-size: 11rem;
   padding: 4rem 8rem;
-  margin-top: 6rem;
+  margin-top: 14rem;
 }
 
 .cartoBannerDot {
@@ -672,6 +713,7 @@
   height: 6rem;
   border-radius: 50%;
   background: #6ea8ff;
+  margin-right: 6rem;
   animation: cartoBannerPulse 1s ease-in-out infinite;
 }
 
@@ -689,6 +731,12 @@
   color: rgba(220, 240, 230, 0.9);
 }
 
+.cartoBannerFailed {
+  background: rgba(176, 64, 64, 0.2);
+  border-color: rgba(255, 140, 140, 0.45);
+  color: #ffb0b0;
+}
+
 // First-run nudge: shown when no LLM provider is configured (setupNeeded
 // binding). Amber so it reads as "action required" without looking like an
 // error. Stacked block lines — no flex gap (Coherent drops it) and no inline
@@ -701,7 +749,7 @@
   font-size: 11rem;
   line-height: 1.4;
   padding: 8rem 10rem;
-  margin-top: 6rem;
+  margin-top: 14rem;
 }
 
 .setupBannerTitle {
@@ -747,16 +795,14 @@
                                   // indicator track without overlap.
   display: flex;
   flex-direction: column;
-  // Was `gap: 6rem` for between-row spacing — Coherent ignores flex
-  // gap, so .row carries its own margin-bottom instead.
+  // Coherent ignores flex `gap`, so .row carries its own margin-bottom.
 }
 
-// Custom scroll indicator absolutely positioned over the right edge of
-// .chatWrap. Coherent UI renders no visible scrollbar — neither webkit
-// pseudos nor the standard scrollbar-color/scrollbar-width have any
+// Scroll indicator absolutely positioned over the right edge of a scroller's
+// wrapper (ScrollIndicator.tsx). Coherent UI renders no visible scrollbar —
+// neither webkit pseudos nor the standard scrollbar-color/scrollbar-width have any
 // effect — so this JS-driven thumb is the only way to surface scroll
-// position in-game. ChatScrollIndicator (StorytellerToolbar) feeds it
-// via inline style based on chat scrollTop / scrollHeight events.
+// position in-game. The component positions the thumb with inline styles.
 .scrollIndicatorTrack {
   position: absolute;
   top: 4rem;
@@ -765,7 +811,7 @@
   width: 10rem;             // wider than purely cosmetic so the thumb is an
                             // easy grab target; .chat's 14rem right padding
                             // still clears it.
-  // background-color is set inline in ChatScrollIndicator — Cohtml drops it
+  // background-color is set inline in ScrollIndicator — Cohtml drops it
   // when declared in this rule (computes transparent). See the component.
   border-radius: 5rem;
   // Interactive: click-to-jump on the track, drag on the thumb. (Was
@@ -779,7 +825,6 @@
   left: 0;
   right: 0;
   border-radius: 5rem;
-  min-height: 24rem;        // keep the thumb grabbable even on very long chats
   pointer-events: auto;
   cursor: grab;
   // top + height + background-color set inline from React (Cohtml drops a
@@ -797,20 +842,10 @@
   text-align: center;
 }
 
-.code {
-  background: rgba(255, 255, 255, 0.08);
-  padding: 1rem 4rem;
-  border-radius: 3rem;
-  font-family: monospace;
-  font-size: 11rem;
-}
-
 .row {
   display: flex;
   font-size: 12rem;
   align-items: flex-start;
-  // Was `gap: 8rem` (label → text) and `.chat { gap: 6rem }` between
-  // rows — Coherent silently drops flex gap, so margins do the work.
   margin-bottom: 6rem;
 
   &:last-child {
@@ -834,8 +869,10 @@
   padding-top: 1rem;
 }
 
-.body {
-  flex: 1;
+.rowBody {
+  flex-grow: 1;
+  flex-shrink: 1;
+  flex-basis: 0;
   min-width: 0;
 }
 
@@ -844,22 +881,16 @@
   word-break: break-word;
 }
 
-.toolCalls {
-  font-size: 11rem;
-  color: rgba(91, 179, 230, 0.85);
-  margin-top: 2rem;
-  font-family: monospace;
-}
-
 .userRow .role { color: #5bb3e6; }
 .assistantRow .role { color: #e6eef7; }
-.toolRow {
-  .role { color: rgba(230, 238, 247, 0.45); }
-  .text { color: rgba(230, 238, 247, 0.75); font-family: monospace; font-size: 11rem; }
-}
 .errorRow {
   .role { color: #ff8c8c; }
   .text { color: #ffb0b0; }
+}
+
+.noticeRow {
+  .role { color: rgba(230, 238, 247, 0.45); }
+  .text { color: rgba(230, 238, 247, 0.75); }
 }
 
 // Command-picker dropdown — toggle button in the footer, popup menu above
@@ -876,7 +907,6 @@
 .commandToggle {
   display: inline-flex;
   align-items: center;
-  gap: 6rem;
   background: rgba(91, 179, 230, 0.18);
   color: #cfe5f5;
   border: 1px solid rgba(91, 179, 230, 0.4);
@@ -907,7 +937,7 @@
   // Optical alignment: the chevron's visible center sits above its bounding
   // box mid-line (downward triangle = mass at the top). Nudge right + down
   // so it reads as paired with the label rather than floating up-left of it.
-  margin-left: 4rem;
+  margin-left: 10rem;
   transform: translateY(2rem);
 }
 
@@ -937,7 +967,6 @@
   cursor: pointer;
   display: flex;
   flex-direction: column;
-  gap: 1rem;
 
   &:hover {
     background: rgba(91, 179, 230, 0.25);
@@ -955,6 +984,7 @@
   color: rgba(230, 238, 247, 0.6);
   white-space: normal;
   line-height: 1.3;
+  margin-top: 1rem;
 }
 
 .prompt {
@@ -969,9 +999,6 @@
   resize: vertical;
   min-height: 56rem;
   box-sizing: border-box;
-  // Coherent ignores `gap` on flex containers (see UI/coherent.md), so the
-  // 8rem column gap on .main does nothing — pin spacing here as a margin.
-  // Matches the same workaround used on .footer below.
   margin-top: 8rem;
 
   &:disabled {
@@ -982,21 +1009,18 @@
 .footer {
   display: flex;
   align-items: center;
-  gap: 8rem;
   // Extra breathing room above the footer so the textarea isn't crowded
-  // against the buttons. Stacks with the panel's own `gap: 8rem` between
-  // children.
+  // against the buttons.
   margin-top: 8rem;
 }
 
 // Right-aligned action group: Commands button + Run/Cancel button.
 // Inter-button spacing comes from explicit margin-left on every child
-// past the first — flex `gap` is inconsistent in CS2's Coherent UI in
-// some builds, but a regular margin always lands. The footer's gap
-// still separates this group from the status text.
+// past the first; the left margin separates the group from the status text.
 .actions {
   display: flex;
   align-items: center;
+  margin-left: 8rem;
 
   > * + * {
     margin-left: 12rem;
@@ -1017,6 +1041,7 @@
   color: rgba(230, 238, 247, 0.55);
   border: 0;
   font-size: 11rem;
+  padding: 0 6rem;
   cursor: pointer;
 
   &:hover:not(:disabled) {
@@ -1027,6 +1052,11 @@
     opacity: 0.3;
     cursor: not-allowed;
   }
+}
+
+// Second press of "Clear chat" pending.
+.clear.clearArmed {
+  color: #ff8c8c;
 }
 
 .run {
@@ -1143,7 +1173,7 @@
   padding: 5rem 10rem;
   font-size: 11rem;
   cursor: pointer;
-  margin-top: 4rem;
+  margin-top: 10rem;
 
   &:hover {
     color: #e6eef7;
@@ -1178,7 +1208,7 @@
   font-size: 11rem;
   line-height: 1.4;
   padding: 8rem 10rem;
-  margin-top: 6rem;
+  margin-top: 14rem;
 }
 
 .quickstartBannerTitle {
@@ -1191,7 +1221,6 @@
 .quickstartBannerRow {
   display: flex;
   flex-direction: row;
-  gap: 6rem;
 }
 
 .quickstartStart {
@@ -1213,6 +1242,7 @@
   border-radius: 4rem;
   font-size: 11rem;
   padding: 4rem 12rem;
+  margin-left: 6rem;
   cursor: pointer;
   &:hover { color: #fff; }
 }
@@ -1270,6 +1300,19 @@
 // up to the modal's max-height, then scrolls. flex-basis:0 here collapsed
 // the body to zero height (no definite container height to grow into) — the
 // "tiny window" bug.
+// Holds a wizard body and its scroll indicator; sizes the same way the body
+// does.
+.wizBodyWrap {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  flex-grow: 0;
+  flex-shrink: 1;
+  flex-basis: auto;
+  min-height: 0;
+}
+
 .wizBody {
   flex-grow: 0;
   flex-shrink: 1;
@@ -1338,8 +1381,7 @@
 }
 
 .wizDropdownCaret {
-  color: rgba(230, 238, 247, 0.5);
-  font-size: 10rem;
+  display: flex;
   margin-left: 8rem;
 }
 
@@ -1378,7 +1420,7 @@
   display: flex;
   flex-direction: row;
   flex-wrap: wrap;
-  gap: 5rem;
+  margin: 0 -5rem -5rem 0;
 }
 
 .wizPill {
@@ -1388,6 +1430,7 @@
   border-radius: 4rem;
   font-size: 11rem;
   padding: 4rem 10rem;
+  margin: 0 5rem 5rem 0;
   cursor: pointer;
   &:hover { background: rgba(255, 255, 255, 0.12); }
 }
@@ -1404,14 +1447,14 @@
   display: flex;
   flex-direction: row;
   flex-wrap: wrap;
-  gap: 6rem;
+  margin: 0 -6rem -6rem 0;
 }
 
 .wizCheck {
   display: flex;
   flex-direction: row;
   align-items: center;
-  gap: 6rem;
+  margin: 0 6rem 6rem 0;
   background: rgba(255, 255, 255, 0.06);
   color: rgba(230, 238, 247, 0.8);
   border: 1px solid rgba(255, 255, 255, 0.12);
@@ -1436,8 +1479,14 @@
   height: 14rem;
   border: 1px solid rgba(255, 255, 255, 0.4);
   border-radius: 3rem;
-  font-size: 11rem;
-  color: #fff;
+  margin-right: 6rem;
+}
+
+.checkIcon {
+  display: block;
+  width: 10rem;
+  height: 10rem;
+  flex-shrink: 0;
 }
 
 .wizCheckDisabled {
@@ -1489,7 +1538,6 @@
   flex-direction: row;
   align-items: center;
   justify-content: flex-end;
-  gap: 8rem;
   padding: 10rem 14rem;
   border-top: 1px solid rgba(255, 255, 255, 0.08);
 }
@@ -1504,6 +1552,10 @@
   padding: 6rem 16rem;
   cursor: pointer;
   &:hover { background: #ffd23f; }
+  &:disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
+  }
 }
 
 .wizLater {
@@ -1513,6 +1565,7 @@
   border-radius: 4rem;
   font-size: 12rem;
   padding: 6rem 14rem;
+  margin-right: 8rem;
   cursor: pointer;
   &:hover { color: #fff; }
 }
@@ -1524,8 +1577,11 @@
   flex-direction: column;
   align-items: center;
   text-align: center;
-  gap: 8rem;
   padding: 32rem 24rem;
+
+  > * + * {
+    margin-top: 8rem;
+  }
 }
 
 .wizGateTitle {
@@ -1559,8 +1615,11 @@
 .wizResult {
   display: flex;
   flex-direction: column;
-  gap: 8rem;
   padding: 20rem 16rem;
+
+  > * + * {
+    margin-top: 8rem;
+  }
 }
 
 .wizResultName {
@@ -1589,5 +1648,16 @@
   border: 1px solid rgba(230, 165, 30, 0.4);
   border-radius: 4rem;
   padding: 7rem 9rem;
-  margin-top: 4rem;
+}
+
+// The card's 8rem spacing plus 4.
+.wizResult > .wizReminder {
+  margin-top: 12rem;
+}
+
+.wizBusy {
+  font-size: 11rem;
+  line-height: 1.4;
+  color: rgba(245, 215, 145, 0.9);
+  padding: 0 14rem 6rem;
 }

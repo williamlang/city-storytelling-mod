@@ -13,6 +13,12 @@ export const lastErrorBinding = bindValue<string>(GROUP, "lastError", "");
 export const availableCommandsBinding = bindValue<string>(GROUP, "availableCommands", "[]");
 export const canonTreeBinding = bindValue<string>(GROUP, "canonTree", "{}");
 export const cartoExportingBinding = bindValue<boolean>(GROUP, "cartoExporting", false);
+// "ok:<n>" or "failed:<n>", a new value for each finished map refresh.
+export const cartoResultBinding = bindValue<string>(GROUP, "cartoResult", "");
+// Name of the run in flight, "" when idle.
+export const runNameBinding = bindValue<string>(GROUP, "runName", "");
+// A message from a successful run.
+export const lastNoticeBinding = bindValue<string>(GROUP, "lastNotice", "");
 export const cartoAvailableBinding = bindValue<boolean>(GROUP, "cartoAvailable", false);
 // True when the Elections peer mod is detected as loaded. The quickstart
 // wizard renders a real (default-on) Elections integration toggle only when

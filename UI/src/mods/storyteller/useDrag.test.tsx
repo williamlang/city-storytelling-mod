@@ -103,3 +103,17 @@ describe("useDrag", () => {
     expect(result.current.pos).toEqual({ x: 170, y: 110 });
   });
 });
+
+describe("useDrag limits", () => {
+  it("can't move the window off screen", () => {
+    const { result } = renderHook(() => useDrag());
+    act(() => {
+      result.current.beginDrag({ clientX: 0, clientY: 0 } as any, makeElement(50, 100, 600));
+    });
+    act(() => {
+      document.dispatchEvent(new MouseEvent("mousemove", { clientX: -5000, clientY: -5000 }));
+    });
+    expect(result.current.pos!.y).toBe(0);
+    expect(result.current.pos!.x).toBeGreaterThan(-600);
+  });
+});

@@ -1,4 +1,5 @@
 import { useMemo, useRef } from "react";
+import { ScrollIndicator } from "./ScrollIndicator";
 import styles from "./storyteller.module.scss";
 import { useDrag } from "./useDrag";
 import { parseFrontmatter } from "./frontmatter";
@@ -30,6 +31,7 @@ export function FileModal({
 }) {
   const modalRef = useRef<HTMLDivElement | null>(null);
   const { pos, beginDrag } = useDrag();
+  const bodyRef = useRef<HTMLDivElement | null>(null);
 
   const onHeaderMouseDown = (e: React.MouseEvent) => {
     if ((e.target as HTMLElement).closest(`.${styles.fileModalClose}`)) return;
@@ -61,14 +63,17 @@ export function FileModal({
           ×
         </button>
       </div>
-      <div className={styles.fileModalBody}>
-        {entry ? (
-          <FileContent content={entry.content} basePath={path} onOpenFile={onOpenFile} />
-        ) : (
-          <div className={styles.fileModalMissing}>
-            File no longer in canon tree — it may have been deleted or renamed.
-          </div>
-        )}
+      <div className={styles.fileModalBodyWrap}>
+        <div className={styles.fileModalBody} ref={bodyRef}>
+          {entry ? (
+            <FileContent content={entry.content} basePath={path} onOpenFile={onOpenFile} />
+          ) : (
+            <div className={styles.fileModalMissing}>
+              File no longer in canon tree — it may have been deleted or renamed.
+            </div>
+          )}
+        </div>
+        <ScrollIndicator scrollRef={bodyRef} />
       </div>
     </div>
   );
@@ -126,22 +131,27 @@ function FileContent({
   );
 }
 
-// Resolve a markdown link's href against the directory of the file
-// containing the link.
-//   - "characters/foo.md"  (already has a slash) → returned unchanged.
-//   - "foo.md"             (no slash, same dir)  → "<basedir>/foo.md".
-//   - "../foo.md"          (parent dir)          → walk up one level.
-//   - Absolute paths / URLs → returned unchanged.
+// The folders a city directory holds. Agents often write links from the city
+// root without a leading slash, and none of these names occurs inside another.
+const CITY_FOLDERS = new Set([
+  "canon", "characters", "companies", "places", "factions", "events",
+  "stories", "sessions", "secrets", "carto", "snapshots",
+]);
+
+// Resolve a markdown link's href to a cityDir-relative path.
+//   - URLs                                  → unchanged.
+//   - "/foo.md", "places/foo.md"            → from the city root.
+//   - "foo.md", "./foo.md", "../x/foo.md"   → from the folder of basePath.
 export function resolveCanonHref(basePath: string, href: string): string {
   if (/^https?:\/\//i.test(href)) return href;
   if (href.startsWith("/")) return href.replace(/^\/+/, "");
 
   // Split basePath into directory segments (drop the filename).
-  const baseSegs = basePath.split("/");
+  const hrefSegs = href.split("/");
+  const baseSegs = CITY_FOLDERS.has(hrefSegs[0]) ? [] : basePath.split("/");
   baseSegs.pop();  // remove filename
 
   // Apply each segment of href, honoring ./ and ../
-  const hrefSegs = href.split("/");
   for (const seg of hrefSegs) {
     if (seg === "" || seg === ".") continue;
     if (seg === "..") {

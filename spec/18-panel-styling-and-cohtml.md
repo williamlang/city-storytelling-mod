@@ -25,7 +25,7 @@ The game renders UI with Coherent Labs' Cohtml (also sold as Gameface), version 
 | Cross-axis `stretch` isn't a dependable default | Set `align-items: stretch` and `align-self: stretch` explicitly |
 | The game's global stylesheet makes every block element a non-wrapping flex row | Set `display: block` on rendered markdown blocks, `list-item` on `li` |
 | An element between text nodes takes a full-width line of its own | Put the attribute `cohinline=""` on the containing block. Borders and backgrounds of the inline children are then not painted, so links are plain coloured text, not pills. Outside prose, `inline-block` works where `inline` doesn't |
-| No scrollbar is ever drawn; all scrollbar styling is ignored | Draw one ([17](17-panel-ui.md#chat)) |
+| No scrollbar is ever drawn; all scrollbar styling is ignored | Draw one ([17](17-panel-ui.md#scroll-indicator)) |
 | `scrollTop` isn't clamped | Compute the maximum |
 | Layout runs once per frame; measurements after a change return the previous frame | Measure in `requestAnimationFrame`. Reading a settled element in a `mousedown` handler is safe |
 | The font has no emoji and few symbols (triangles, arrows, gears) | Inline SVG |
@@ -95,16 +95,17 @@ Image 40 × 40; the round blue button behind it is the game's own `Button varian
 
 | Element | Styles |
 |---|---|
-| Panel | Fixed, top 60, left 8, z-index 9000. Width 640, min-width 560, max-height 560. Surface 96%, border white 15%, radius 8, shadow `0 4 16 black 50%`. Column flex, padding 10 × 12 |
+| Panel | Fixed, top 60, left 8, z-index 9000. Width 640, min-width 560, max-height 560. Surface 96%, border white 15%, radius 8, shadow `0 4 16 black 50%`. Column flex, padding 10 × 12. Sections are 8 apart: the inbox and body have a top margin of 8, the banners 14 |
 | Header | Row, centred, space-between; cursor `grab`, `grabbing` while pressed; no text selection |
 | Title | 14, weight 600 |
 | Build stamp | Left margin 8, 10, monospace, ink 40%, selectable |
+| Clear chat | No background or border, 11, ink 55%, padding 0 × 6; ink on hover; opacity 0.3 and `not-allowed` disabled; `#ff8c8c` while awaiting the second press |
 | Gear | No background or border, padding 0 × 6; SVG 15 × 15, fill pale, white on hover |
 | `×` | No background or border, 18, line-height 1, padding 0 × 6 |
 | Resize handle | Absolute, bottom right corner, 18 × 18, cursor `nwse-resize`, lower right radius 8. Background `linear-gradient(135deg)` with two stripes at 33–45% and 60–72%, white 25%, blue 70% on hover |
-| Body | Row, `align-items: stretch`, grows (1 1 0), `min-height: 0` |
+| Body | Row, `align-items: stretch`, `flex: 1 1 auto`, `min-height: 0`, `min-width: 0`. The basis is not 0: until it is resized the panel has only a max-height, and a zero basis would collapse the body |
 | Main column | Column, grows (1 1 0), stretched, `min-width: 0`, `min-height: 0` |
-| Sidebar | Width 240, fixed; left margin 12, left border white 12%, left padding 12; column; `min-height: 0` |
+| Sidebar | Width 240, fixed; left margin 12, left border white 12%, left padding 12; column; `min-height: 0`. Its children are 6 apart |
 
 Gear path (viewBox `0 0 24 24`):
 
@@ -116,12 +117,13 @@ M19.14 12.94a7.49 7.49 0 0 0 .05-.94 7.49 7.49 0 0 0-.05-.94l2.03-1.58a.5.5 0 0 
 
 | Element | Styles |
 |---|---|
-| Setup, quickstart | Amber 16%, border amber 50%, radius 4, cream 92%, 11, line-height 1.4, padding 8 × 10, top margin 6. Title gold, 12, weight 700, bottom margin 3 (setup) or 5 (quickstart) |
+| Setup, quickstart | Amber 16%, border amber 50%, radius 4, cream 92%, 11, line-height 1.4, padding 8 × 10, top margin 14. Title gold, 12, weight 700, bottom margin 3 (setup) or 5 (quickstart) |
 | `Start` | Gold, dark text, no border, radius 4, 11, weight 700, padding 4 × 12 |
-| `Later` | Transparent, cream 70%, border amber 40%, radius 4, 11, padding 4 × 12; white text on hover |
-| Map status | Row, centred. Map 16%, border map 40%, radius 4, ink 85%, 11, padding 4 × 8, top margin 6 |
-| … dot | 6 × 6 circle, `#6ea8ff`, opacity 0.3 → 1 → 0.3, 1 s, ease-in-out, forever |
+| `Later` | Transparent, cream 70%, border amber 40%, radius 4, 11, padding 4 × 12; white text on hover. Left margin 6 |
+| Map status | Row, centred. Map 16%, border map 40%, radius 4, ink 85%, 11, padding 4 × 8, top margin 14 |
+| … dot | 6 × 6 circle, right margin 6, `#6ea8ff`, opacity 0.3 → 1 → 0.3, 1 s, ease-in-out, forever |
 | … done | Ok 16%, border ok 40%, text rgba(220, 240, 230, 0.9) |
+| … failed | Danger 20%, border error 45%, text `#ffb0b0` |
 
 ### Open events
 
@@ -142,10 +144,10 @@ M19.14 12.94a7.49 7.49 0 0 0 .05-.94 7.49 7.49 0 0 0-.05-.94l2.03-1.58a.5.5 0 0 
 | Chat | Column, grows (1 1 0), `min-height: 0`, `overflow-y: scroll`, black 25%, border white 8%, radius 4, padding 6 14 6 8 |
 | Empty text | Ink 50%, 12, padding 8 × 4, centred |
 | Row | Flex, top-aligned, 12, bottom margin 6 except the last |
-| Role | *label*, 10, min-width 60, top padding 1, right margin 8. Blue for user, ink for assistant, `#ff8c8c` for error |
-| Text | `white-space: pre-wrap`, `word-break: break-word`, in a container that grows with `min-width: 0`. Error text `#ffb0b0` |
+| Role | *label*, 10, min-width 60, top padding 1, right margin 8. Blue for user, ink for assistant, `#ff8c8c` for error, ink 45% for a note |
+| Text | `white-space: pre-wrap`, `word-break: break-word`, in a container that grows (1 1 0) with `min-width: 0`. Error text `#ffb0b0`, note text ink 75% |
 | Scroll track | Absolute, 4 from top, right and bottom, width 10, radius 5, cursor `pointer`; inline background white 8% |
-| Scroll thumb | Absolute, full track width, radius 5, min-height 24, cursor `grab` / `grabbing`; inline background white 50% |
+| Scroll thumb | Absolute, full track width, radius 5, at least 24 high (set by the component), cursor `grab` / `grabbing`; inline background white 50% |
 
 ### Prompt and footer
 
@@ -154,27 +156,27 @@ M19.14 12.94a7.49 7.49 0 0 0 .05-.94 7.49 7.49 0 0 0-.05-.94l2.03-1.58a.5.5 0 0 
 | Textarea | Full width, border-box, black 40%, border white 12%, radius 4, padding 6 × 8, 13, inherited font, min-height 56, vertical resize, top margin 8; opacity 0.6 disabled |
 | Footer | Row, centred, top margin 8 |
 | Status | 11, ink 70%, grows, one line with ellipsis |
-| Actions | Row, centred, 12 between children |
+| Actions | Row, centred, left margin 8, 12 between children |
 | Run, Cancel | White on primary or danger, no border, radius 4, padding 6 × 14, 13, weight 600. Run disabled: primary 35%, `not-allowed` |
 | Toggle, Refresh map | Transparent, ink 85%, border white 20%, radius 4, padding 5 × 10, 12. Hover: white 6%, border white 35%. Disabled: ink 40% |
 | Toggle on | On 32%, white text, border on 85%. Hover: on 50%, border rgb(140, 215, 165) |
 | Refresh busy | Map 32%, white text, border map-border 85%, cursor `progress`, even though disabled. Pulse 1.1 s, ease-in-out, forever: shadow `0 0 0 0` map-border 55% → `0 0 0 6` at 0%, fill map 32% → 55% |
 | Commands button | Inline flex, blue 18%, text pale, border blue 40%, radius 4, padding 6 × 14, 13, weight 600. Hover: blue 35%, border blue 70%, ink. Disabled: opacity 0.4 |
-| … chevron | SVG 12 × 12, left margin 4, moved down 2. Path `M2 4 L5 7 L8 4` in viewBox `0 0 10 10`, stroke pale, width 1.5, round caps and joins, no fill |
+| … chevron | SVG 12 × 12, left margin 10, moved down 2. Path `M2 4 L5 7 L8 4` in viewBox `0 0 10 10`, stroke pale, width 1.5, round caps and joins, no fill |
 | Menu | Absolute, 4 above the button, left-aligned, min-width 220, max-width 320, surface 98%, border white 15%, radius 4, shadow `0 4 12 black 50%`, padding 4, z-index 9100 |
-| Menu item | Column, left-aligned, no background or border, radius 3, padding 6 × 8; blue 25% on hover. Name monospace 12 pale; description 10, ink 60%, line-height 1.3, wraps |
+| Menu item | Column, left-aligned, no background or border, radius 3, padding 6 × 8; blue 25% on hover. Name monospace 12 pale; description 10, ink 60%, line-height 1.3, top margin 1, wraps |
 
 ### Canon browser
 
 | Element | Styles |
 |---|---|
 | Heading | *label*, 11, ink 55%, padding 2 × 0 |
-| Tree | Column, grows, min-height 60, scrolls vertically |
+| Tree | A wrapper (relative, column, `flex: 1 1 auto`, min-height 60) around the scroller (column, `flex: 1 1 auto`, `min-height: 0`). The scroll track sits at right −11, in the panel's padding, so the tree keeps its width. Groups are 6 apart |
 | Empty text | 11, ink 45%, padding 4 × 2, line-height 1.4; code on white 8%, padding 1 × 3, radius 2 |
 | Group header | Full-width row, left-aligned, no background or border, *label*, 10, ink 60%, padding 4 × 2; ink on hover |
-| … caret, count | Caret 8 in a width of 8, ink 55%. Count: white 10%, ink 70%, fully round, padding 1 × 6, 9, weight 600, pushed right by the name |
+| … caret, count | Caret SVG 8 × 8, fill ink 55%. Name left margin 6. Count: white 10%, ink 70%, fully round, padding 1 × 6, 9, weight 600, left margin 6, pushed right by the name |
 | Files | Column, left padding 14. Item: monospace 11, ink 85%, padding 4 × 6, radius 3, one line with ellipsis. Hover: blue 18%, ink. Open: blue 30%, white |
-| Close all | Transparent, ink 70%, border white 18%, radius 4, padding 5 × 10, 11, top margin 4. Hover: white 6%, border white 32%, ink |
+| Close all | Transparent, ink 70%, border white 18%, radius 4, padding 5 × 10, 11, top margin 10. Hover: white 6%, border white 32%, ink |
 
 ### File window
 
@@ -184,15 +186,15 @@ Kept free of flex columns, which let long content spill out of the window in the
 |---|---|
 | Window | Fixed, z-index 9050, width 480, border-box, surface 97%, border white 18%, radius 8, shadow `0 6 20 black 60%`, `overflow: hidden` |
 | Header | Row, centred, space-between, padding 8 × 12, black 30%, bottom border white 10%, `grab` / `grabbing`. Path monospace 11, ink 85%, ellipsis. `×` 16 |
-| Body | Max-height 500, scrolls vertically, hides horizontal overflow, breaks long words, padding 12 × 16, 12, line-height 1.5, ink 90% |
+| Body | In a relative `display: block` wrapper that also holds the scroll track. Max-height 500, scrolls vertically, hides horizontal overflow, breaks long words, padding 12 × 16, 12, line-height 1.5, ink 90% |
 | Missing | Italic, ink 55% |
-| Fields | Bottom margin 12, padding 6 × 10, black 25%, border blue 25%, radius 4, 11, line-height 1.4. Rows: flex, padding 3 × 0, bottom border white 6% except the last. Key: width 90, monospace, blue 85%, lowercase. Value: ink 92%, breaks long words |
+| Fields | Bottom margin 12, padding 6 × 10, black 25%, border blue 25%, radius 4, 11, line-height 1.4. Rows: flex, padding 3 × 0, bottom border white 6% except the last; value left margin 12. Key: width 90, monospace, blue 85%, lowercase. Value: ink 92%, breaks long words |
 | Markdown | Full width, border-box. `p`, `h1`–`h6`, `blockquote`, `pre`, `ul`, `ol` are `display: block`; `li` is `list-item`, markers inside |
 | Headings | White, weight 600, margin 12 0 6; sizes 16, 14, 13, then 12 |
 | `p`, lists, `li` | Margins 6, 6 (left padding 20), 2 |
 | `code` | Monospace 11, white 10%, padding 1 × 4, radius 3 |
 | `pre` | Black 40%, border white 10%, radius 4, padding 8 × 10, margin 8, scrolls sideways; its `code` has no background or padding |
-| `blockquote` | Left border 3 blue 50%, padding 2 0 2 10, margin 8, ink 75%, italic |
+| `blockquote` | Left border 3 blue 50%, padding 2 0 2 10, margin 8, ink 75%, italic. Its line `div`s are `display: block` |
 | `hr` | Top border white 15%, margin 12 |
 | `strong`, `em` | White, weight 600; ink 95% |
 | Links and coordinates | Blue 95%, underlined, pointer. Also used in chat |
@@ -203,28 +205,29 @@ Kept free of flex columns, which let long content spill out of the window in the
 |---|---|
 | Window | Fixed, z-index 9200, column, width 480, max-height 860, surface 98%, border gold 35%, radius 6, shadow `0 8 40 black 60%` |
 | Header | Row, space-between, padding 10 × 12, bottom border white 8%, cursor `move`. Title 15, weight 700, gold. `×` 18, ink 60% |
-| Body | Basis `auto`, shrinks, `min-height: 0`, scrolls, padding 12 × 14. A basis of 0 collapses it to nothing |
-| Footer | Row, right-aligned, padding 10 × 14, top border white 8% |
+| Body | Basis `auto`, shrinks, `min-height: 0`, scrolls, padding 12 × 14. A basis of 0 collapses it to nothing. It sits in a relative column wrapper with the same flex values, which also holds the scroll track |
+| Footer | Row, right-aligned, padding 10 × 14, top border white 8%, 8 between buttons |
+| Busy line | 11, line-height 1.4, rgba(245, 215, 145, 0.9), padding 0 14 6 |
 | Field | Bottom margin 14. Label 12, weight 600, ink 92%, bottom margin 5. Hint 10, ink 45%, line-height 1.35, top margin 4 |
-| Text input, dropdown head | Full width, border-box, black 30%, border white 12%, radius 4, 12, padding 6 × 8, top margin 4. Head: row, space-between, black 40% on hover; caret 10, ink 50% |
+| Text input, dropdown head | Full width, border-box, black 30%, border white 12%, radius 4, 12, padding 6 × 8, top margin 4. Head: row, space-between, black 40% on hover; caret SVG 8 × 8, left margin 8 |
 | Dropdown list | Column, top margin 3, border white 12%, radius 4, clipped. Item: black 25%, ink 80%, 12, padding 6 × 8, bottom border white 6% except the last; hover blue 18%; chosen blue 28%, white |
-| Pill | White 6%, ink 75%, border white 12%, radius 4, 11, padding 4 × 10; hover white 12%; chosen blue 28%, border blue 70%, white. Rows wrap |
-| Checkbox | Row, white 6%, ink 80%, border white 12%, radius 4, 11, padding 5 × 10; hover white 12%; on blue 22%, border blue 60%, white; disabled opacity 0.4. Box 14 × 14, border white 40%, radius 3 |
+| Pill | White 6%, ink 75%, border white 12%, radius 4, 11, padding 4 × 10; hover white 12%; chosen blue 28%, border blue 70%, white. Rows wrap, 5 apart: each pill has a right and bottom margin of 5 and the row takes them back with negative margins |
+| Checkbox | Row, white 6%, ink 80%, border white 12%, radius 4, 11, padding 5 × 10; hover white 12%; on blue 22%, border blue 60%, white; disabled opacity 0.4. Rows wrap, 6 apart, by the same margin scheme as pills. Box 14 × 14, border white 40%, radius 3, right margin 6, holding a 10 × 10 white check |
 | Advanced toggle | No background or border, blue 85%, 12, weight 600, padding 4 × 0; `#8fd0ff` on hover. Caret SVG 8 × 8, right margin 6, fill blue 85%: open `M0 2 L8 2 L4 7 Z`, closed `M2 0 L7 4 L2 8 Z`. Swap the path; don't rotate |
 | Advanced section | Top margin 8, top padding 8, top border white 8%. Section label uppercase, 10, weight 700, letter spacing 0.08em, ink 40%, margin 10 0 8 |
-| Main button | Gold, dark text, no border, radius 4, 13, weight 700, padding 6 × 16 |
+| Main button | Gold, dark text, no border, radius 4, 13, weight 700, padding 6 × 16; disabled opacity 0.4, `not-allowed` |
 | Other button | Transparent, ink 60%, border white 15%, radius 4, 12, padding 6 × 14; white on hover |
-| Waiting phases | Centred column, padding 32 × 24. Title 14, weight 700. Text 11, line-height 1.45, ink 60%, max-width 320. Spinner 22 circle, border 3 blue 25% with top `#6ea8ff`, one turn per 0.8 s, linear |
-| Result | Column, padding 20 × 16. Name 20, weight 700, gold. Meta 11, ink 55%. Premise 12, italic, line-height 1.5, ink 90%. Reminder 10, line-height 1.4, cream 80%, amber 14%, border amber 40%, radius 4, padding 7 × 9, top margin 4 |
+| Waiting phases | Centred column, children 8 apart, padding 32 × 24. Title 14, weight 700. Text 11, line-height 1.45, ink 60%, max-width 320. Spinner 22 circle, border 3 blue 25% with top `#6ea8ff`, one turn per 0.8 s, linear |
+| Result | Column, children 8 apart, padding 20 × 16. Name 20, weight 700, gold. Meta 11, ink 55%. Premise 12, italic, line-height 1.5, ink 90%. Reminder 10, line-height 1.4, cream 80%, amber 14%, border amber 40%, radius 4, padding 7 × 9, top margin 12 |
 
 ## Dev harness
 
 `npm run dev:web` in `UI/` serves the panel at `http://localhost:5173` in an ordinary browser, with the game's modules replaced by mocks. It is for layout, state and interaction; final checks happen in the game.
 
-- **`vite.config.ts`**: root `dev/`, React plugin, port 5173, doesn't open a browser. Aliases `cs2/api`, `cs2/ui`, `cs2/modding` to `dev/mocks/cs2-api.tsx`, `cs2-ui.tsx`, `cs2-modding.tsx`, and `mod.json` to the real file. A plugin that runs first replaces `__BUILD_TIME__` in every `.ts` and `.tsx` outside `node_modules` with `YYYY-MM-DD HH:MM (dev)` each time the file is processed, so the stamp follows hot reloads; Vite's `define` would freeze it at startup.
+- **`vite.config.ts`**: root `dev/`, React plugin, port 5173, doesn't open a browser. Aliases `cs2/api`, `cs2/ui`, `cs2/modding` to `dev/mocks/cs2-api.tsx`, `cs2-ui.tsx`, `cs2-modding.tsx`, and `mod.json` to the real file. A plugin that runs first replaces `__BUILD_TIME__` in every `.ts` and `.tsx` outside `node_modules` with `YYYY-MM-DD HH:MM (dev)` each time the file is processed, so the stamp follows hot reloads; Vite's `define` would freeze it at startup. The time is local.
 - **`dev/index.html`**: `html { font-size: 1px }` so `rem` values match the game at 1080p, a dark blue-green gradient background, 12px text, a banner saying bindings are mocked, and `#root`.
 - **`dev/main.tsx`**: seeds the fixture, then renders `StorytellerToolbar`. It seeds again when `bindings.ts` or the fixture hot-reloads, because re-evaluating `bindings.ts` resets the values to their fallbacks. No `StrictMode`: its double rendering differs from the game.
-- **`dev/fixtures/sample-city.ts`**: exports `seedSampleCity()`, which calls `bindValue` for a small invented city: chat with coordinates, commands, a canon tree covering frontmatter, long paragraphs, same-folder and `../` links and an empty folder, two open events that match canon entries, quickstart available, Carto and Elections detected, and story settings.
+- **`dev/fixtures/sample-city.ts`**: exports `seedSampleCity()`, which calls `bindValue` for a small invented city: chat with coordinates, commands, a canon tree covering frontmatter, long paragraphs, same-folder and `../` links and an empty folder, two open events that match canon entries, quickstart available, Carto and Elections detected, and story settings, plus `runName`, `cartoResult` and `lastNotice` at their idle values.
 
 ### Mocks
 
@@ -232,7 +235,7 @@ Kept free of flex columns, which let long content spill out of the window in the
 
 - `bindValue(group, name, value)` returns the existing binding after **setting it to the new value**, or creates one. In the game it is only a lookup. Tests and fixtures use this to set values.
 - `useValue(binding)` subscribes with `useState` and `useEffect`.
-- `trigger(group, name, ...args)` logs, and for group `CityStoryMod` acts on: `submitPrompt` (adds the user message, sets `isRunning`, and after 800 ms adds `Mock response to: "<prompt>". (In CS2 this would be the real LLM.)` and clears it), `cancelRun`, `clearMessages`, and `setActiveEventsEnabled` (updates the binding and sets the deadline to two minutes ahead, or 0).
+- `trigger(group, name, ...args)` logs, and for group `CityStoryMod` acts on: `submitPrompt` (adds the user message, sets `isRunning`, and after 800 ms adds `Mock response to: "<prompt>". (In CS2 this would be the real LLM.)` and clears it), `cancelRun`, `clearMessages` (empties the messages, error, notice and token summary), `refreshGeography` (after 500 ms sets `cartoResult` to `ok:<n>`, or `failed:<n>` when `window.__cartoFails`), `foundCity` (runs `quickstart-found` for 2500 ms, then turns `quickstartAvailable` off unless `window.__foundingFails`), and `setActiveEventsEnabled` (updates the binding and sets the deadline to two minutes ahead, or 0).
 - Every second, a passed deadline moves two minutes ahead unless paused. `window.__togglePaused()` flips `activeEventsPaused`, moving the deadline by the time spent paused when it ends.
 - Also exports `_resetBindings()` and stubs `bindTrigger`, `bindTriggerWithArgs` and `call` (rejects).
 
@@ -282,17 +285,23 @@ React Testing Library needs React's development build, so tests can't use the pr
 | Render without coordinates | No link, text unchanged |
 | Render without `onGoto` | No link, text unchanged |
 
-**`MarkdownLite.test.tsx`** (9): a link renders as `<a>` with its text; clicking it passes the raw `href`; an external link's click does nothing; spaces around links survive; a paragraph with a link keeps its order; `**x**`, `*x*` and `` `x` `` give `strong`, `em` and `code`; coordinates are plain text without `onMapGoto`; with it, `(-4000, -3500)` is a link that passes `[-4000, -3500]` and stays in the text; ``the **mill** at (820, 1140) and the [yard](yard.md)`` gives one `strong` and two links.
+**`MarkdownLite.test.tsx`** (12): a link renders as `<a>` with its text; clicking it passes the raw `href`; an external link's click does nothing; spaces around links survive; a paragraph with a link keeps its order; `**x**`, `*x*` and `` `x` `` give `strong`, `em` and `code`; coordinates are plain text without `onMapGoto`; with it, `(-4000, -3500)` is a link that passes `[-4000, -3500]` and stays in the text; ``the **mill** at (820, 1140) and the [yard](yard.md)`` gives one `strong` and two links; underscores inside words (accented letters too) stay as text while `_x_` next to punctuation italicizes; a quote keeps one line per source line, with inline formatting and `cohinline`.
 
-**`useDrag.test.tsx`** (6), on an element at left 100, top 50, with `beginDrag({ clientX: 110, clientY: 60 }, el)`: initially `pos` null and `dragging` false; `dragging` true after `beginDrag`; `mousemove` to (130, 80) gives `{120, 70}`; `mouseup` ends the drag and keeps `pos`; a null element does nothing; a second drag from an element now at (120, 70), pointer (200, 200) to (250, 240), gives `{170, 110}`.
+**`useDrag.test.tsx`** (7), on an element at left 100, top 50, with `beginDrag({ clientX: 110, clientY: 60 }, el)`: initially `pos` null and `dragging` false; `dragging` true after `beginDrag`; `mousemove` to (130, 80) gives `{120, 70}`; `mouseup` ends the drag and keeps `pos`; a null element does nothing; a second drag from an element now at (120, 70), pointer (200, 200) to (250, 240), gives `{170, 110}`; a drag far up and left leaves `y` 0 and part of the window on screen.
 
 **`StorytellerToolbar.test.tsx`** (7), seeding bindings before each render: closed by default with the button present; clicking opens the panel with `Ghostwriter` and `Canon`; groups start collapsed and expand on click; clicking `annika` shows `characters/annika.md` and an `h1` `Annika`; opening `marcus` keeps the first window; an empty tree shows `No canon yet`; a `secrets` key is rendered when present.
 
+**Other files**
+
+| File | Covers |
+|---|---|
+| `resolveCanonHref.test.ts` (10) | The rows of [the link table](17-panel-ui.md#file-window) |
+| `scrollGeometry.test.ts` (8) | Hidden without overflow; proportional thumb; the minimum-height thumb ends exactly at the bottom; clamping; drag over the travel; presses reaching both ends |
+| `dragClamp.test.ts` (4) | Each edge, and a window narrower than the strip kept |
+| `wizardPhase.test.ts` (10) | The phase table and its precedence |
+| `QuickstartWizard.test.tsx` (5) | Retry with entries kept after a run that didn't found; the run's error; a refused run; success without a summary; founding held back during another run |
+| `panelControls.test.tsx` (7) | Refresh map outcomes (unchanged, `ok`, `failed`); the two-press clear and when it is disabled; the note row |
+
 ## Known issues
 
-- **`gap` is still used in places**, so those elements touch in the game while looking right in the browser: between panel sections (8), sidebar and canon tree children (6), group header parts (6), field key and value (12), map status dot and text (6), Commands label and chevron (6, plus the chevron's margin), menu name and description (1), status and actions (8), quickstart buttons (6), pills (5), checkboxes and their box (6), wizard footer buttons (8), waiting and result blocks (8). Use margins of those sizes when rebuilding.
-- **One class name, `body`, is declared twice**, for the panel body and for the text container of a chat row, so each gets the other's rules. The later `flex: 1` overrides the panel body's explicit basis, bringing back the problem the longhand avoids. Use two names.
-- **Resize limits are in px, the default size in rem.** Above 1080p the 560rem minimum width is larger than the 560px limit, so dragging narrower than that has no visible effect.
-- **The canvas scaling in `dev/main.tsx` does nothing**, because it looks for `#game-canvas`, which `index.html` doesn't contain.
-- **The build stamp is UTC**, although the comments in the webpack configuration call it local time.
-- Styles for `code`, `toolRow`, `toolCalls` and `clear` are defined but unused.
+None known.

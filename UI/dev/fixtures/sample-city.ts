@@ -41,13 +41,19 @@ export function seedSampleCity() {
   bindValue("CityStoryMod", "isRunning", false);
   bindValue("CityStoryMod", "tokenSummary", "in 4823 • out 1102 • cache r12300/w800");
   bindValue("CityStoryMod", "lastError", "");
+  // Set a text here to preview the neutral note under the chat.
+  bindValue("CityStoryMod", "lastNotice", "");
+  // "" when idle; "quickstart-found" is the founding run.
+  bindValue("CityStoryMod", "runName", "");
+  bindValue("CityStoryMod", "cartoResult", "");
 
   // Quickstart wizard preview. `quickstartAvailable: true` shows the warm-
   // amber banner inside the panel + flashes the toolbar icon; click "Start"
   // to open the founding modal. Set false for a normal (bootstrapped) city.
   //
   // To preview the wizard's non-form phases, edit these and reload:
-  //   isRunning: true            → the "founding your city…" progress state
+  //   runName: "quickstart-found" → the "founding your city…" progress state
+  //   isRunning: true            → the form, with founding held back
   //   setupNeeded: true          → the provider prerequisite gate
   //   cartoExporting: true       → the "mapping your terrain…" gate
   //   wizardDone: '{...}'        → the result card (see shape below)

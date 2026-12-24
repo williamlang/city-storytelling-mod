@@ -18,6 +18,12 @@ The Ghostwriter toolbar button, the floating panel behind it, and the windows it
 | `…/mapRefs.tsx` | `extractMapRefs`, `renderTextWithMapRefs`, `MapRef` |
 | `…/frontmatter.ts` | `parseFrontmatter`, `extractMarkdownLinks`, `ParsedFrontmatter`, `MarkdownLink` |
 | `…/useDrag.ts`, `…/useResize.ts` | `useDrag()`, `useResize(opts)` |
+| `…/dragClamp.ts`, `…/units.ts` | `clampWindowPos(pos, width, viewport, keep)`, `remPx()` |
+| `…/ScrollIndicator.tsx`, `…/scrollGeometry.ts` | `ScrollIndicator({ scrollRef, className? })`; `thumbHeight`, `thumbGeometry`, `dragScrollTop`, `pressScrollTop` |
+| `…/ClearChatButton.tsx` | `ClearChatButton({ disabled })`, `CLEAR_ARM_DELAY_MS` |
+| `…/useCartoRefresh.ts` | `useCartoRefresh()`, `cartoOutcome(result)` |
+| `…/wizardPhase.ts` | `wizardPhase(state)`, `WizardPhase`, `FOUNDING_RUN` |
+| `…/Glyphs.tsx` | `Caret({ open })`, `Check()` |
 
 `cs2/api`, `cs2/ui` and `cs2/modding` are provided by the game at runtime. Their typings in `UI/types/*.d.ts` come from the modding toolchain's UI template; copy them from there, don't write them.
 
@@ -35,7 +41,7 @@ export default register;
 
 ## bindings.ts
 
-One handle per value binding, created at module load with `bindValue<T>("CityStoryMod", name, fallback)` from `cs2/api` and read with `useValue`. Export each as `<name>Binding`: `messagesBinding`, `isRunningBinding`, `tokenSummaryBinding`, `lastErrorBinding`, `availableCommandsBinding`, `canonTreeBinding`, `cartoExportingBinding`, `cartoAvailableBinding`, `electionsAvailableBinding`, `infoloomAvailableBinding`, `customChirpsAvailableBinding`, `setupNeededBinding`, `activeEventsEnabledBinding`, `nextEventAtUtcSecBinding`, `activeEventsPausedBinding`, `quickstartAvailableBinding`, `wizardDoneBinding`, `storySettingsBinding`, `openEventsBinding`. Fallbacks are the initial values in [16](16-panel-bridge.md#values-c--ui), with `false` for `setupNeeded` and `activeEventsEnabled`.
+One handle per value binding, created at module load with `bindValue<T>("CityStoryMod", name, fallback)` from `cs2/api` and read with `useValue`. Export each as `<name>Binding`: `messagesBinding`, `isRunningBinding`, `tokenSummaryBinding`, `lastErrorBinding`, `availableCommandsBinding`, `canonTreeBinding`, `cartoExportingBinding`, `cartoAvailableBinding`, `cartoResultBinding`, `runNameBinding`, `lastNoticeBinding`, `electionsAvailableBinding`, `infoloomAvailableBinding`, `customChirpsAvailableBinding`, `setupNeededBinding`, `activeEventsEnabledBinding`, `nextEventAtUtcSecBinding`, `activeEventsPausedBinding`, `quickstartAvailableBinding`, `wizardDoneBinding`, `storySettingsBinding`, `openEventsBinding`. Fallbacks are the initial values in [16](16-panel-bridge.md#values-c--ui), with `false` for `setupNeeded` and `activeEventsEnabled`.
 
 ```ts
 interface ChatMessage   { role: "user" | "assistant"; text: string }
@@ -63,14 +69,14 @@ Trigger functions, each calling `trigger("CityStoryMod", <same name>, …)`: `su
 StorytellerToolbar
 ├── Button (cs2/ui, variant="floating", aria-label="Ghostwriter") > img(icon)
 ├── panel                                  when open
-│   ├── header: title + build stamp | gear, ×        (drag handle)
+│   ├── header: title + build stamp | Clear chat, gear, ×   (drag handle)
 │   ├── setup banner                       when setupNeeded
 │   ├── quickstart banner                  when quickstartAvailable && !setupNeeded && !wizardOpen
 │   ├── map status banner                  when refreshing or just refreshed
 │   ├── OpenEventsInbox                    when there are open events
 │   ├── body
 │   │   ├── main
-│   │   │   ├── chat: ChatRow × n, error row   + ChatScrollIndicator
+│   │   │   ├── chat: ChatRow × n, error row, note row   + ScrollIndicator
 │   │   │   ├── prompt textarea
 │   │   │   └── footer: status | active-events toggle, Refresh map, CommandMenu, Run/Cancel
 │   │   └── CanonBrowser
@@ -93,31 +99,38 @@ Clicking toggles the panel. The icon has two pulses, never both:
 
 ## Panel
 
-**Header.** Title `Ghostwriter`, followed by a small build stamp showing `__BUILD_TIME__` (tooltip `Bundle build time`), which tells a stale bundle from a fresh one. On the right, a gear (tooltip and aria-label `Story settings`) that opens the settings editor, and `×` that closes the panel. Pressing anywhere on the header except those controls starts a drag.
+**Header.** Title `Ghostwriter`, followed by a small build stamp showing `__BUILD_TIME__` (tooltip `Bundle build time`), which tells a stale bundle from a fresh one. On the right, the [clear-chat control](#clearing-the-chat), a gear (tooltip and aria-label `Story settings`) that opens the settings editor, and `×` that closes the panel. Pressing anywhere on the header except those controls starts a drag.
 
 **Setup banner**, shown while `setupNeeded`:
 
 > **No language model set up yet**
-> Open Options → Ghostwriter, choose a provider, and paste an API key (or set up the Claude Code CLI). Prompts won’t run until a provider is configured.
+> Open Options > Ghostwriter, choose a provider, and paste an API key (or set up the Claude Code CLI). Prompts won’t run until a provider is configured.
 
 **Quickstart banner**: title `New city — found its story`, buttons `Start` (calls `startQuickstart()` and opens the wizard) and `Later` (calls `dismissQuickstart()`).
 
-**Map status banner**: a pulsing dot with `Updating spatial data…` while `refreshPending || cartoExporting`; afterwards the confirmation text in green, if set.
+**Map status banner**: a pulsing dot with `Updating spatial data…` while the refresh is [busy](#prompt-and-footer); afterwards `Map data updated` in green or `Map update failed. The mod’s log has the details.` in red, if there is an outcome.
 
 ### Chat
 
 - With no messages, show `Ask the ghostwriter to do something. Free-form prompts or pick a command from the menu below.`
 - One `ChatRow` per message: the role (`user` / `assistant`) as a label, then the text. The text is shown exactly as received, with line breaks kept. It is **not** rendered as markdown; only coordinate pairs become links (see [Map coordinates](#map-coordinates)).
-- When `lastError` is not empty, a final row labelled `error` shows it.
+- When `lastError` is not empty, a row labelled `error` shows it.
+- When `lastNotice` is not empty, a row labelled `note`, in neutral colours, follows.
 
-**Staying at the bottom.** Whenever the panel opens or the number of messages changes, set `scrollTop = scrollHeight - clientHeight` on each animation frame for 40 frames. One frame isn't enough because the game's UI lays new rows out over several frames, and stopping when `scrollHeight` stops changing gives up too early for the same reason. The subtraction matters: the runtime doesn't clamp `scrollTop`, so assigning `scrollHeight` scrolls past the end.
+**Staying at the bottom.** Whenever the panel opens or the number of messages, `lastError` or `lastNotice` changes, set `scrollTop = scrollHeight - clientHeight` on each animation frame for 40 frames. One frame isn't enough because the game's UI lays new rows out over several frames, and stopping when `scrollHeight` stops changing gives up too early for the same reason. The subtraction matters: the runtime doesn't clamp `scrollTop`, so assigning `scrollHeight` scrolls past the end.
 
-**Scroll indicator.** The runtime draws no scrollbar, so `ChatScrollIndicator({ scrollRef })` draws a track and thumb over the right edge.
+### Scroll indicator
 
-- Hidden when `scrollHeight <= clientHeight`. Otherwise thumb height is `clientHeight / scrollHeight` as a percentage and its top is `scrollTop / (scrollHeight - clientHeight) * (100 - height%)`.
-- Remeasured on the scroll event, a `ResizeObserver` on the chat, and a `MutationObserver` (`childList`, `subtree`), with all three merged into one read on the next animation frame.
-- Dragging the thumb moves `scrollTop` by `dy * (scrollHeight - clientHeight) / (trackHeight - thumbHeight)`, with move and up listeners on `document` for the length of the drag.
-- Pressing the track sets `scrollTop = fraction * (scrollHeight - clientHeight) - clientHeight / 2`, where `fraction` is the press position along the track.
+The runtime draws no scrollbar, so `ScrollIndicator({ scrollRef, className? })` draws a track and thumb over the right edge of a scroller. The chat, the canon tree, file windows, the wizard form and the settings editor use it. It is rendered beside the scroller inside a `position: relative` wrapper, and mounted and unmounted with it.
+
+- Hidden when `scrollHeight <= clientHeight`. Otherwise the thumb height is `clientHeight / scrollHeight` of the track, at least 24rem and at most the whole track, and its top is `scrollTop / (scrollHeight - clientHeight)`, clamped to 0–1, of the travel (track less thumb).
+- Remeasured for 10 animation frames after the scroll event, a `ResizeObserver` on the scroller, or a `MutationObserver` (`childList`, `subtree`, `characterData`). A burst of events shares one loop. Until the track is first drawn, its height is taken as the scroller's less 8rem.
+- Dragging the thumb moves `scrollTop` by `dy * (scrollHeight - clientHeight) / (trackHeight - thumbHeight)`, clamped to the scroll range, with move and up listeners on `document` for the length of the drag.
+- Pressing the track centres the thumb on the press, within the travel, so a press at either end reaches that end.
+
+### Clearing the chat
+
+`Clear chat`, in the header, calls `clearMessages()`, which also resets the conversation. It takes two presses: the first turns the label into `Click again to clear`, and the second does it. A second press within 500 ms of the first is ignored, so a double-click clears nothing. The pending state lapses after 4000 ms. The button is disabled while a run is in flight or the chat has no messages.
 
 ### Prompt and footer
 
@@ -143,12 +156,14 @@ Tooltips:
 
 **Refresh map** appears only when `cartoAvailable`. Tooltip: `Update spatial data via Carto. Locks the main thread briefly.` Label `Refresh map`, or `Updating…` while busy.
 
-Carto blocks the game's main thread, so `cartoExporting` can go true and back to false without a frame being drawn. The button keeps its own pending state to give visible feedback:
+Carto blocks the game's main thread, so `cartoExporting` can go true and back to false without a frame being drawn. `useCartoRefresh` keeps its own pending state to give visible feedback, and takes the outcome from `cartoResult` (`ok:<n>` or `failed:<n>`, a new value for each finished refresh):
 
-1. On click (ignored while pending or exporting): set pending, set a minimum end time of now + 1500 ms, clear the confirmation, call `refreshGeography()`.
-2. When `cartoExporting` is false and the minimum time has passed, clear pending and set the confirmation `Map data updated`.
-3. Clear the confirmation after 4000 ms.
-4. If pending is still set after 6000 ms, clear it without a confirmation.
+1. On click (ignored while busy): remember `cartoResult`, set pending, set a minimum end time of now + 1500 ms, clear the outcome, call `refreshGeography()`.
+2. When `cartoResult` differs from the remembered value and the minimum time has passed, clear pending and set the outcome from its prefix.
+3. Clear the outcome after 4000 ms.
+4. If the result is still unchanged and `cartoExporting` is false for 6000 ms, clear pending without an outcome.
+
+Busy means pending or `cartoExporting`. A change of `cartoResult` without a click shows nothing.
 
 ### Command menu
 
@@ -162,7 +177,7 @@ Label `Open events` and a wrapping row of cards. Each shows the title (also its 
 
 ### Canon browser
 
-Heading `Canon`. One group per key of the tree, in order, all collapsed at first. A group header is a button with a caret (`▶` closed, `▼` open), the folder name and the file count, and toggles the group. Inside, one button per file showing `name`, tooltip `path`; files with an open window are highlighted. Clicking opens the file.
+Heading `Canon`. One group per key of the tree, in order, all collapsed at first. A group header is a button with an SVG caret (pointing right when closed, down when open), the folder name and the file count, and toggles the group. Inside, one button per file showing `name`, tooltip `path`; files with an open window are highlighted. Clicking opens the file.
 
 - Empty tree: `No canon yet. Run /new-city to bootstrap.`, with `/new-city` as code.
 - While any file window is open: a button `Close all (<n>)`, tooltip `Close every open canon file modal`.
@@ -183,9 +198,10 @@ One per open path; opening a path that is already open does nothing. The header 
 |---|---|
 | `http://…`, `https://…` | unchanged |
 | starts with `/` | leading slashes removed |
+| first segment is a city folder | resolved from the city root |
 | anything else | resolved against the folder of `basePath`, honouring `.` and `..`; `..` at the root is ignored |
 
-So `magnus.md` in `characters/erik.md` gives `characters/magnus.md`, and `../places/mill.md` gives `places/mill.md`.
+The city folders are `canon`, `characters`, `companies`, `places`, `factions`, `events`, `stories`, `sessions`, `secrets`, `carto` and `snapshots`. So `magnus.md` in `characters/erik.md` gives `characters/magnus.md`, and both `../places/mill.md` and `places/mill.md` give `places/mill.md`.
 
 ## Text helpers
 
@@ -251,21 +267,21 @@ Split on `\r?\n` and go line by line, first match wins:
 | Heading | `^(#{1,6})\s+(.*)$` | `<h1>`–`<h6>` |
 | Bullets | `^\s*[-*]\s+` | `<ul>`, one `<li>` per consecutive matching line |
 | Numbers | `^\s*\d+\.\s+` | `<ol>`, same; the source numbers are dropped |
-| Quote | `^\s*>\s?` | `<blockquote>`, consecutive lines joined with a space |
+| Quote | `^\s*>\s?` | `<blockquote>` with one `<div>` per consecutive source line; a blank one holds a non-breaking space |
 | Blank | — | skipped |
 | Paragraph | anything else | `<p>`, joined with spaces up to a blank line or a line matching ``^(#{1,6}\s|```|\s*[-*]\s|\s*\d+\.\s|>\s|---\s*$|---$)`` |
 
 `MarkdownLite` returns a fragment of these blocks, with no wrapper element. Lines are joined as they are, untrimmed.
 
-Every `h1`–`h6`, `p`, `li` and `blockquote` carries the attribute `cohinline=""`, without which inline children break onto their own lines in the game ([18](18-panel-styling-and-cohtml.md)). `ChatRow` puts it on its text block as well.
+Every `h1`–`h6`, `p`, `li` and quote line carries the attribute `cohinline=""`, without which inline children break onto their own lines in the game ([18](18-panel-styling-and-cohtml.md)). `ChatRow` puts it on its text block as well.
 
 Inline text is tokenized left to right with
 
 ```
-(\[([^\]]+)\]\(([^)]+)\))|(\*\*([^*]+)\*\*)|(\*([^*]+)\*)|(_([^_]+)_)|(`([^`]+)`)
+(\[([^\]]+)\]\(([^)]+)\))|(\*\*([^*]+)\*\*)|(\*([^*]+)\*)|((?<![\p{L}\p{N}_])_([^_]+)_(?![\p{L}\p{N}_]))|(`([^`]+)`)
 ```
 
-giving `<a>`, `<strong>`, `<em>`, `<em>`, `<code>`. Tokens don't nest. Text between tokens goes through `renderTextWithMapRefs` with `onMapGoto`; text inside tokens doesn't. Links have no `href`; a click calls `onLinkClick` with the target as written, except for `http(s)` links (any letter case), which do nothing. Adjacent plain strings are merged into one before being handed to React, because the game's runtime can render them out of order.
+with the `u` flag, giving `<a>`, `<strong>`, `<em>`, `<em>`, `<code>`. Underscores mark italics only at the edge of a word, so `one_two_three` stays as written. Tokens don't nest. Text between tokens goes through `renderTextWithMapRefs` with `onMapGoto`; text inside tokens doesn't. Links have no `href`; a click calls `onLinkClick` with the target as written, except for `http(s)` links (any letter case), which do nothing. Adjacent plain strings are merged into one before being handed to React, because the game's runtime can render them out of order.
 
 Not supported: nested lists, tables, images, HTML.
 
@@ -289,7 +305,9 @@ function useResize(opts: { minW: number; maxW: number; minH: number; maxH: numbe
 - `useResize` works the same way with width and height, clamped on every move; if a maximum is below its minimum, the minimum wins. `beginResize` also calls `stopPropagation()` and `preventDefault()`.
 - Use mouse events, not pointer events.
 
-Positions are in pixels. Before the first drag or resize the style is unset and the stylesheet's default applies. The panel resizes from its lower right corner (tooltip `Drag to resize`) between 560 × 320 and the window size less 40 in each direction, setting `width`, `height` and `maxHeight`. File windows, the wizard and the settings editor can be dragged but not resized. Dragging has no limits.
+Positions are in pixels; `remPx()` gives the size of 1rem in px (the root font size, or the window height / 1080 if that isn't readable). Before the first drag or resize the style is unset and the stylesheet's default applies. The panel resizes from its lower right corner (tooltip `Drag to resize`) between 560rem × 320rem, converted with `remPx()`, and the window size less 40 px in each direction, setting `width`, `height` and `maxHeight`. File windows, the wizard and the settings editor can be dragged but not resized.
+
+A drag can't lose a window: at least 200rem of its width (all of it, if narrower) stays on screen, and its top stays between 0 and the window height less 40rem. The width kept is generous so that a panel pushed off the left edge still shows bare header beside the header's buttons.
 
 ## Quickstart wizard
 
@@ -297,29 +315,32 @@ A draggable window titled `Found your city`, initially at top 120rem, left 730re
 
 ### Phases
 
-The first that applies:
+The founding run is the one `runName` calls `quickstart-found`. The wizard has *attempted* founding when the form was submitted or it has seen that run. `wizardPhase` returns the first that applies:
 
 | Phase | Condition |
 |---|---|
-| `result` | `wizardDone` parses, or the form was submitted and `quickstartAvailable` is false |
-| `error` | the submitted run has started and ended, `quickstartAvailable` is still true, there is no `wizardDone`, and `lastError` is not empty |
-| `generating` | the form was submitted, or `isRunning` |
+| `result` | `wizardDone` parses, or founding was attempted and `quickstartAvailable` is false |
+| `generating` | the founding run is in flight |
+| `failed` | founding was attempted and has *stalled* |
+| `generating` | founding was attempted |
 | `provider` | `setupNeeded` |
 | `spatial` | `cartoExporting` |
 | `form` | otherwise |
 
-"Has started" is remembered in a ref set when `isRunning` is seen true.
+Stalled means that, with no founding run in flight and the city still fresh, 1000 ms have passed since a run was seen, or 5000 ms since submitting if none was (the run was refused, or ended before the panel could see it).
 
 | Phase | Content |
 |---|---|
-| `provider` | `Set up a language model first` / `Open Options → Ghostwriter, choose a provider, and paste an API key (or set up the Claude Code CLI). The founding step needs a model to write your city’s story.` |
+| `provider` | `Set up a language model first` / `Open Options > Ghostwriter, choose a provider, and paste an API key (or set up the Claude Code CLI). The founding step needs a model to write your city’s story.` |
 | `spatial` | Spinner, `Mapping your terrain…` / `Reading the map’s elevation, water, and roads. This takes a moment and only happens once.` |
 | `generating` | Spinner, `Founding <name or "your city">…` / `Reading the spatial data, inferring the era, and writing the founding history. One moment.` |
-| `result` with a summary | The city name; `<region>`, plus ` · founded <founded>` when given; the premise; `Rename your CS2 save to **<city name>** so future exports land in the right folder.` Button `Start session 1` |
-| `result` without one | `<name or "Your city"> is founded` / `The founding history and premise are written. See the chat for the details.` / `Rename your CS2 save to your city’s name so future exports land in the right folder.` Button `Start session 1` |
-| `error` | `Founding didn’t finish` / `Something went wrong while founding the city: <lastError>`. Buttons `Close`, `Back to form` |
+| `result` with a summary | The city name; `<region>`, plus ` · founded <founded>` when given; the premise; `Set your city’s name in the game to **<city name>** so future exports land in the right folder. The save’s name doesn’t count.` Button `Start session 1` |
+| `result` without one | `<name or "Your city"> is founded` / `The founding history and premise are written. See the chat for the details.` / `Give your city its name in the game so future exports land in the right folder. The save’s name doesn’t count.` Button `Start session 1` |
+| `failed` | `Founding didn’t finish` / one of the lines below. Buttons `Close`, `Back to form` |
 
-`Start session 1` submits `/session-start` and closes the wizard. `Back to form` clears the submitted state and keeps the entries. `×` closes the wizard in any phase; its entries are lost.
+The `failed` line is `Something went wrong while founding the city: <lastError>` when there is an error from this attempt (any `lastError` after a run was seen; otherwise one that differs from its value at submit), else `The run ended without founding the city. The chat may say why.` after a run, and `The founding run didn’t start.` without one.
+
+`Start session 1` submits `/session-start` and closes the wizard. `Back to form` forgets the attempt and keeps the entries. `×` closes the wizard in any phase; its entries are lost.
 
 ### Form
 
@@ -353,6 +374,8 @@ Pill labels without a value in parentheses are the value itself. Under content m
 
 Only detected mods get an integration checkbox. They start on, since installing the mod suggests the player wants it in the story. Above them: `Detected peer mods are on by default — uncheck to keep one out of the story.`, or with none detected `None available yet — these light up once detected and supported.` The code also supports disabled placeholders for planned integrations (label plus an issue reference); that list is empty.
 
+While a run other than the founding one is in flight, a line above the footer says `Another run is in progress. You can found the city when it finishes.` and `Found my city` is disabled.
+
 Buttons: `Later` (dismisses the offer and closes) and `Found my city`, which sends:
 
 ```json
@@ -372,8 +395,8 @@ Names are trimmed. `player_character_name` is `""` for a chronicler. `integratio
 ### Shared controls
 
 - `PillRow({ value, options: { id, label }[], onPick })`: one button per option, the current one highlighted. `pills(ids)` turns strings into options with equal id and label.
-- `Dropdown({ value, options: string[], onPick })`: a button with the value and a caret (`▸` closed, `▾` open) that expands a list below it; picking closes it. Never use a native `<select>`: it crashes the game's entire UI.
-- Checkbox: a button with a box holding `✓` when on.
+- `Dropdown({ value, options: string[], onPick })`: a button with the value and an SVG caret that expands a list below it; picking closes it. Never use a native `<select>`: it crashes the game's entire UI.
+- Checkbox: a button with a box holding an SVG check mark when on.
 
 ## Story settings editor
 
@@ -401,16 +424,11 @@ The tests are listed in [18](18-panel-styling-and-cohtml.md#tests). They need th
 - `Canon` is the full text of exactly one element when the panel is open and of none when it is closed.
 - Group headers are buttons whose name contains the folder name; file buttons are named exactly by `name`.
 - A file window shows its path as the full text of one element.
+- A founding run that ends, is refused, or errors without founding the city reaches `failed`, and `Back to form` keeps the entries. Another run never shows `Founding…`, and founding is disabled while it lasts.
+- `Map data updated` appears only for a `cartoResult` of `ok:<n>` that differs from its value at the click.
+- One click, or a double-click, on `Clear chat` clears nothing.
+- No text glyph stands in for an icon: carets and check marks are SVG.
 
 ## Known issues
 
-- **The wizard can get stuck on "Founding…".** If the run ends without an error and without founding the city, or the run is refused, none of the other phases apply. Closing and reopening the wizard recovers, without the entries.
-- **The wizard shows "Founding…" for any run.** Opening it while a chat prompt or autonomous event is running shows the `generating` phase.
-- **`Map data updated` can be untrue.** It appears once `cartoExporting` is false and 1.5 s have passed, including when the export failed or never started.
-- **Some glyphs don't exist in the game's font.** `▶` `▼` in the canon browser and `▸` `▾` in the dropdown are of the kind that shows as an empty box there; `✓` in the checkboxes is unverified. The wizard's `Advanced` caret and the command chevron already use SVG for this reason.
-- **Links written from the city root break.** A file in `characters/` linking to `places/mill.md` instead of `../places/mill.md` opens a window for `characters/places/mill.md`, which says the file is missing.
-- **Underscores inside words turn into italics**, as in `one_two_three`.
-- **The scroll indicator is slightly off at the extremes.** Values aren't clamped, a press on the very bottom of the track stops half a page short, and the thumb's minimum height isn't part of the drag calculation.
-- **Windows can be dragged entirely off screen.** Reloading the UI is the only way back.
-- **Only the chat has a scroll indicator.** The canon browser, file windows and wizard scroll with the wheel but show nothing.
-- **There is no way to clear the chat** from the panel, although the trigger exists.
+None known.

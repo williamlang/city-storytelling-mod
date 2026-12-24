@@ -1,4 +1,6 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
+import { Caret } from "./Glyphs";
+import { ScrollIndicator } from "./ScrollIndicator";
 import styles from "./storyteller.module.scss";
 import type { CanonTree } from "./bindings";
 
@@ -28,13 +30,16 @@ export function CanonBrowser({
   const toggle = (sub: string) =>
     setExpanded((prev) => ({ ...prev, [sub]: !prev[sub] }));
 
+  const treeRef = useRef<HTMLDivElement | null>(null);
+
   const subdirs = Object.keys(tree);
   const isEmpty = subdirs.length === 0;
 
   return (
     <aside className={styles.side}>
       <div className={styles.sideHeader}>Canon</div>
-      <div className={styles.canonTree}>
+      <div className={styles.canonTreeWrap}>
+      <div className={styles.canonTree} ref={treeRef}>
         {isEmpty && (
           <div className={styles.canonEmpty}>
             No canon yet. Run <code>/new-city</code> to bootstrap.
@@ -50,7 +55,7 @@ export function CanonBrowser({
                 className={styles.canonGroupHeader}
                 onClick={() => toggle(sub)}
               >
-                <span className={styles.canonGroupCaret}>{open ? "▼" : "▶"}</span>
+                <span className={styles.canonGroupCaret}><Caret open={open} /></span>
                 <span className={styles.canonGroupName}>{sub}</span>
                 <span className={styles.canonGroupCount}>{entries.length}</span>
               </button>
@@ -74,6 +79,8 @@ export function CanonBrowser({
             </div>
           );
         })}
+      </div>
+      <ScrollIndicator scrollRef={treeRef} className={styles.canonTrack} />
       </div>
       {openPaths.length > 0 && (
         <button

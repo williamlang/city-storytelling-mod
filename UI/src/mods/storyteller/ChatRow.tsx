@@ -19,7 +19,7 @@ export function ChatRow({ msg }: { msg: ChatMessage }) {
   return (
     <div className={`${styles.row} ${roleClass}`}>
       <span className={styles.role}>{msg.role}</span>
-      <div className={styles.body}>
+      <div className={styles.rowBody}>
         <div className={styles.text} {...cohinline}>
           {renderTextWithMapRefs(msg.text, mapGoto, "m")}
         </div>

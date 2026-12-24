@@ -63,6 +63,8 @@ export function useValue<T>(binding: LocalBinding<T>): T {
   return v;
 }
 
+let cartoResultSeq = 0;
+
 // Trigger handlers — special-cases for the few that have side effects we
 // want to observe in dev. Everything else just logs. To exercise a new
 // trigger in dev, add an arm here.
@@ -98,7 +100,35 @@ export function trigger(group: string, name: string, ...args: any[]) {
   }
 
   if (name === "clearMessages") {
-    registry.get("CityStoryMod.messages")?.update("[]");
+    for (const [binding, empty] of [["messages", "[]"], ["lastError", ""], ["lastNotice", ""], ["tokenSummary", ""]]) {
+      registry.get(`CityStoryMod.${binding}`)?.update(empty);
+    }
+    return;
+  }
+
+  if (name === "refreshGeography") {
+    // window.__cartoFails = true previews the failed banner.
+    setTimeout(() => {
+      const outcome = (window as any).__cartoFails ? "failed" : "ok";
+      registry.get("CityStoryMod.cartoResult")?.update(`${outcome}:${++cartoResultSeq}`);
+    }, 500);
+    return;
+  }
+
+  if (name === "foundCity") {
+    // A founding run that ends by founding the city. window.__foundingFails =
+    // true ends it without.
+    const runName = registry.get("CityStoryMod.runName");
+    const isRunning = registry.get("CityStoryMod.isRunning");
+    runName?.update("quickstart-found");
+    isRunning?.update(true);
+    setTimeout(() => {
+      if (!(window as any).__foundingFails) {
+        registry.get("CityStoryMod.quickstartAvailable")?.update(false);
+      }
+      isRunning?.update(false);
+      runName?.update("");
+    }, 2500);
     return;
   }
 

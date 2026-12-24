@@ -41,7 +41,7 @@ requestAnimationFrame(() => {
 
 **Practical impact:**
 - **Live CSS iteration over CDP is possible.** Write a style or inject a `<style>`, `requestAnimationFrame`, then read back — the change is real and visible. The full webpack-rebuild + CS2-reload loop is still the source of truth (and the only way a change *persists*), but quick "does this property even do anything here" probes no longer require a reload.
-- **In-app reads after a layout-affecting change must be deferred a frame.** Any JS that mutates layout (size, content, visibility) and then measures (`getBoundingClientRect`, `getComputedStyle`, `scrollHeight`) should read inside a `requestAnimationFrame`. See the `ChatScrollIndicator` update coalescer in `StorytellerToolbar.tsx`.
+- **In-app reads after a layout-affecting change must be deferred a frame.** Any JS that mutates layout (size, content, visibility) and then measures (`getBoundingClientRect`, `getComputedStyle`, `scrollHeight`) should read inside a `requestAnimationFrame`. See the update coalescer in `ScrollIndicator.tsx`.
 - **Event-handler reads of settled geometry are safe without rAF.** `useDrag.beginDrag` / `useResize.beginResize` read `getBoundingClientRect` from a mousedown handler on an element that's been sitting still, with no layout-affecting write earlier in the frame — so the "previous frame" value *is* the current truth. No deferral needed there.
 
 ## React inline styles are also subject to once-per-frame layout
@@ -133,7 +133,7 @@ CDP confirms: under `cohinline` the `<a>`/`<strong>` flows inline at its natural
 
 ### `background` declaration dropped on some elements when set via a CSS rule
 
-On certain elements a `background` / `background-color` set through a CSS *rule* computes as transparent (the declaration is dropped), while the same shorthand renders fine elsewhere. Setting it **inline** is honored reliably. Observed on the scroll-indicator track/thumb (`StorytellerToolbar.tsx`), which set their backgrounds inline for this reason.
+On certain elements a `background` / `background-color` set through a CSS *rule* computes as transparent (the declaration is dropped), while the same shorthand renders fine elsewhere. Setting it **inline** is honored reliably. Observed on the scroll-indicator track/thumb (`ScrollIndicator.tsx`), which set their backgrounds inline for this reason.
 
 ## Fonts & SVG
 
@@ -141,7 +141,7 @@ On certain elements a `background` / `background-color` set through a CSS *rule*
 
 The UI font has no color-emoji glyphs — emoji render as tofu boxes in-game (they're fine in `dev:web`). The same goes for **non-emoji symbol/geometric Unicode** that happens not to be in the font: disclosure triangles (`▸` `▾` U+25B8/BE), arrows, and similar dingbats also come back as tofu boxes (e.g. the Quickstart wizard's "Advanced / optional" caret did until GH #31). A glyph rendering fine in `dev:web` is **not** evidence it'll render in-game — the browser falls back to a system font Coherent doesn't have.
 
-Use inline SVG with explicit `width`/`height` and a hard-coded `fill` for any icon or glyph. For a disclosure caret, swap the `<path d=…>` between open/closed states rather than CSS-rotating a single path (one less feature to depend on). The wizard checkboxes still use a `✓` text glyph — treat that as **unverified in-game** (the toggles weren't actually rendering until the GH #31 detection fix, so nobody's seen it), and if it shows as tofu on the next reload, swap it for an SVG check too.
+Use inline SVG with explicit `width`/`height` and a hard-coded `fill` for any icon or glyph. For a disclosure caret, swap the `<path d=…>` between open/closed states rather than CSS-rotating a single path (one less feature to depend on). The shared carets and the check mark are in `Glyphs.tsx`. Arrows in prose are written as `>`.
 
 ### `currentColor` doesn't reliably propagate into SVG
 
@@ -163,7 +163,7 @@ Cohtml's native `radio`, `checkbox`, `dropdown`/`<select>`, `list`, and `slider`
 ## JS runtime quirks
 
 - **Adjacent string children in a Fragment can render out of order** — collapse adjacent strings into one before handing them to React (see `MarkdownLite.renderInline`'s collapse pass).
-- **Pointer Events / `setPointerCapture` are unreliable** — use mouse events (`mousedown`/`mousemove`/`mouseup`) and attach the move/up listeners at the document/window level for the drag's lifetime. Pattern in `useDrag.ts`, `useResize.ts`, `ChatScrollIndicator`.
+- **Pointer Events / `setPointerCapture` are unreliable** — use mouse events (`mousedown`/`mousemove`/`mouseup`) and attach the move/up listeners at the document/window level for the drag's lifetime. Pattern in `useDrag.ts`, `useResize.ts`, `ScrollIndicator.tsx`.
 - **`react-markdown` (remark/micromark) fails to load and takes the whole bundle down** — the UI fails to register at all. Hence the hand-rolled `MarkdownLite`.
 
 ## CDP
@@ -181,6 +181,6 @@ Cohtml's native `radio`, `checkbox`, `dropdown`/`<select>`, `list`, and `slider`
 
 ## Won't-fix / not actionable for a mod
 
-- **Official `scrollbar.js`** exists but ships in `Samples/uiresources/Scrollbar`, not exposed to mods → keep the hand-rolled `ChatScrollIndicator`. Docs: [Scrollbar](https://docs.coherent-labs.com/cpp-gameface/content_development/pages_guides/scrollbar/)
+- **Official `scrollbar.js`** exists but ships in `Samples/uiresources/Scrollbar`, not exposed to mods → keep the hand-rolled `ScrollIndicator`. Docs: [Scrollbar](https://docs.coherent-labs.com/cpp-gameface/content_development/pages_guides/scrollbar/)
 - **`chrome-devtools-mcp`** is incompatible (calls `Browser.getContexts`, which Cohtml doesn't implement) → keep the direct-CDP script (`.dev/cdp.mjs`).
 - **No scrollbar chrome is rendered at all** — `::-webkit-scrollbar` pseudos and `scrollbar-color`/`scrollbar-width` are both ignored. Render scrollable regions with custom JS-driven thumbs.

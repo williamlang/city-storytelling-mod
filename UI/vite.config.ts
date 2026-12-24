@@ -15,8 +15,13 @@ const dynamicBuildTime = (): Plugin => ({
     if (id.includes("node_modules")) return null;
     if (!/\.tsx?$/.test(id)) return null;
     if (!code.includes("__BUILD_TIME__")) return null;
+    // Local time: toISOString is UTC, so shift by the zone offset first.
+    const d = new Date();
     const now =
-      new Date().toISOString().slice(0, 16).replace("T", " ") + " (dev)";
+      new Date(d.getTime() - d.getTimezoneOffset() * 60000)
+        .toISOString()
+        .slice(0, 16)
+        .replace("T", " ") + " (dev)";
     return { code: code.replace(/__BUILD_TIME__/g, JSON.stringify(now)) };
   },
 });

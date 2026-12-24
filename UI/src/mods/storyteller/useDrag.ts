@@ -1,4 +1,11 @@
 import { useEffect, useRef, useState, MouseEvent as ReactMouseEvent } from "react";
+import { clampWindowPos } from "./dragClamp";
+import { remPx } from "./units";
+
+// What stays on screen, in rem. The width is generous so that a window pushed
+// off the left edge still shows bare header beside its buttons.
+const KEEP_X_REM = 200;
+const KEEP_Y_REM = 40;
 
 // Reusable drag hook for floating panels / modals. Returns:
 //   pos        — current { x, y } in viewport pixels, or null until first drag
@@ -19,6 +26,7 @@ export function useDrag() {
     startY: number;
     baseX: number;
     baseY: number;
+    width: number;
   } | null>(null);
 
   useEffect(() => {
@@ -26,10 +34,13 @@ export function useDrag() {
     const onMove = (e: MouseEvent) => {
       const d = dragRef.current;
       if (!d) return;
-      setPos({
-        x: d.baseX + (e.clientX - d.startX),
-        y: d.baseY + (e.clientY - d.startY),
-      });
+      const rem = remPx();
+      setPos(clampWindowPos(
+        { x: d.baseX + (e.clientX - d.startX), y: d.baseY + (e.clientY - d.startY) },
+        d.width,
+        { w: window.innerWidth, h: window.innerHeight },
+        { x: KEEP_X_REM * rem, y: KEEP_Y_REM * rem }
+      ));
     };
     const onUp = () => setDragging(false);
     document.addEventListener("mousemove", onMove);
@@ -59,6 +70,7 @@ export function useDrag() {
       startY: e.clientY,
       baseX: rect.left,
       baseY: rect.top,
+      width: rect.width,
     };
     setDragging(true);
   };

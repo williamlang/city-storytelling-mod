@@ -21,22 +21,6 @@ if (import.meta.hot) {
   );
 }
 
-// Scale the 1920×1080 game canvas to fit the browser viewport. The panel
-// inside uses absolute `rem`-pixel positioning, so we can't reflow it —
-// we shrink the whole canvas uniformly and let the panel keep its game-
-// native dimensions. Recomputed on resize so dragging the window stays
-// responsive.
-function scaleCanvas() {
-  const canvas = document.getElementById("game-canvas");
-  if (!canvas) return;
-  const sx = window.innerWidth / 1920;
-  const sy = window.innerHeight / 1080;
-  const s = Math.min(sx, sy, 1); // never upscale past 1:1
-  canvas.style.transform = `scale(${s})`;
-}
-scaleCanvas();
-window.addEventListener("resize", scaleCanvas);
-
 // Deliberately NO React.StrictMode: production CS2 ships React in
 // production mode, which renders each component exactly once. StrictMode
 // double-renders in dev and can mask (or expose) bugs that only appear

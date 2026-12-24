@@ -2,7 +2,11 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useValue } from "cs2/api";
 import styles from "./storyteller.module.scss";
 import { useDrag } from "./useDrag";
+import { Caret, Check } from "./Glyphs";
+import { ScrollIndicator } from "./ScrollIndicator";
+import { FOUNDING_RUN, wizardPhase } from "./wizardPhase";
 import {
+  runNameBinding,
   setupNeededBinding,
   cartoExportingBinding,
   isRunningBinding,
@@ -24,13 +28,8 @@ import type { WizardDone } from "./bindings";
 // docs/quickstart-wizard.md §3, §7). The model is invoked exactly once, at
 // the end — never between questions.
 //
-// Phase is driven entirely by bindings so the harness can preview each state
-// from dev/fixtures/sample-city.ts:
-//   wizardDone non-empty → result card
-//   isRunning            → "founding your city…" progress
-//   setupNeeded          → provider prerequisite gate
-//   cartoExporting       → spatial-data prerequisite gate
-//   otherwise            → the config form
+// The phase follows from the bindings (see wizardPhase.ts), so the harness can
+// preview each state from dev/fixtures/sample-city.ts.
 
 export const REGIONS = [
   "North America", "Europe", "Asia", "Latin America",
@@ -45,11 +44,19 @@ export const CAST = ["tight", "balanced", "sprawling"];
 // exists. Elections (#43), InfoLoom (#31), and Custom Chirps (#19) are all
 // wired now, so they're handled as real, default-on toggles gated on their
 // availability bindings (see WIRED_*). Nothing is left planned-but-unwired.
+// How long after submitting, and after the run ends, before the wizard says
+// founding didn't happen.
+export const RUN_START_TIMEOUT_MS = 5000;
+export const RUN_ENDED_GRACE_MS = 1000;
+
 const PLANNED_INTEGRATIONS: { id: string; label: string; issue: string }[] = [];
 
 // A row of mutually-exclusive pill buttons standing in for a radio group.
 // Native <input type=radio> styling is unreliable in Coherent, so we paint
 // our own selectable pills.
+// Opts a block with inline children into Cohtml inline layout.
+const cohinline = { cohinline: "" } as Record<string, string>;
+
 export function PillRow(props: {
   value: string;
   options: { id: string; label: string }[];
@@ -92,7 +99,7 @@ export function Dropdown(props: {
         onClick={() => setOpen((v) => !v)}
       >
         <span>{props.value}</span>
-        <span className={styles.wizDropdownCaret}>{open ? "▾" : "▸"}</span>
+        <span className={styles.wizDropdownCaret}><Caret open={open} /></span>
       </button>
       {open && (
         <div className={styles.wizDropdownList}>
@@ -116,6 +123,7 @@ export function QuickstartWizard({ onClose }: { onClose: () => void }) {
   const setupNeeded = useValue(setupNeededBinding);
   const cartoExporting = useValue(cartoExportingBinding);
   const isRunning = useValue(isRunningBinding);
+  const runName = useValue(runNameBinding);
   const quickstartAvailable = useValue(quickstartAvailableBinding);
   const electionsAvailable = useValue(electionsAvailableBinding);
   const infoloomAvailable = useValue(infoloomAvailableBinding);
@@ -127,24 +135,31 @@ export function QuickstartWizard({ onClose }: { onClose: () => void }) {
     try { return JSON.parse(doneJson) as WizardDone; } catch { return null; }
   }, [doneJson]);
 
-  // Founding lifecycle. The wizard_done tool gives us a rich summary, but the
-  // Claude Code CLI provider can't call it (and the model may skip it on the
-  // API path too). The provider-agnostic completion signal is
-  // quickstartAvailable flipping false — C# drives that off settings.json's
-  // bootstrapped:true once /new-city finishes. We track that the player
-  // submitted and that a run actually started, so we only treat "no longer
-  // available" as success after our own founding run, not on first open.
+  // Founding lifecycle. Only the founding run counts: a chat prompt or an
+  // autonomous event is "another run". The wizard_done tool gives a rich
+  // summary, but the Claude Code CLI provider can't call it (and the model may
+  // skip it on the API path too), so quickstartAvailable turning false also
+  // means success.
   const [submitted, setSubmitted] = useState(false);
-  const sawRunning = useRef(false);
+  const [sawRun, setSawRun] = useState(false);
+  const [stalled, setStalled] = useState(false);
+  // lastError as it was at submit: a refused run leaves it unchanged.
+  const errorAtSubmit = useRef("");
+  const foundingRunning = runName === FOUNDING_RUN;
+  const otherRunning = isRunning && !foundingRunning;
+  const attempted = submitted || sawRun;
+  const waiting = attempted && !foundingRunning && !done && quickstartAvailable;
   useEffect(() => {
-    if (isRunning) sawRunning.current = true;
-  }, [isRunning]);
-  const runFinished = submitted && sawRunning.current && !isRunning;
-  // Success: a wizard_done summary arrived, OR founding completed (the city is
-  // no longer flagged fresh). Failure: the run ended, the city is still fresh,
-  // and an error surfaced.
-  const succeeded = !!done || (submitted && !quickstartAvailable);
-  const failed = runFinished && quickstartAvailable && !done && !!lastError;
+    if (foundingRunning) setSawRun(true);
+  }, [foundingRunning]);
+  // Waiting for a run to appear, or for the bindings that follow its end.
+  useEffect(() => {
+    setStalled(false);
+    if (!waiting) return;
+    const t = setTimeout(() => setStalled(true), sawRun ? RUN_ENDED_GRACE_MS : RUN_START_TIMEOUT_MS);
+    return () => clearTimeout(t);
+  }, [waiting, sawRun]);
+  const failureError = sawRun || lastError !== errorAtSubmit.current ? lastError : "";
 
   // Draggable floating window (same pattern as FileModal / the panel). Header
   // is the drag handle; initial position is roughly centered on the 1920×1080
@@ -208,6 +223,7 @@ export function QuickstartWizard({ onClose }: { onClose: () => void }) {
   };
 
   const submit = () => {
+    if (otherRunning) return;
     // Enabled integrations: only ids that are both detected and left checked.
     // An id detected-but-unchecked is a real opt-out (omitted here); an id not
     // detected can't be integrated, so it's never written.
@@ -230,6 +246,7 @@ export function QuickstartWizard({ onClose }: { onClose: () => void }) {
       git_versioning: git,
       integrations,
     };
+    errorAtSubmit.current = lastError;
     foundCity(JSON.stringify(config));
     setSubmitted(true);
   };
@@ -246,16 +263,20 @@ export function QuickstartWizard({ onClose }: { onClose: () => void }) {
 
   const retry = () => {
     setSubmitted(false);
-    sawRunning.current = false;
+    setSawRun(false);
+    setStalled(false);
   };
 
-  const phase: "result" | "error" | "generating" | "provider" | "spatial" | "form" =
-    succeeded ? "result"
-    : failed ? "error"
-    : (submitted || isRunning) ? "generating"
-    : setupNeeded ? "provider"
-    : cartoExporting ? "spatial"
-    : "form";
+  const phase = wizardPhase({
+    hasSummary: !!done,
+    attempted,
+    quickstartAvailable,
+    foundingRunning,
+    stalled,
+    setupNeeded,
+    cartoExporting,
+  });
+  const bodyRef = useRef<HTMLDivElement | null>(null);
 
   return (
     <div className={styles.wizModal} style={modalStyle} ref={modalRef}>
@@ -268,7 +289,7 @@ export function QuickstartWizard({ onClose }: { onClose: () => void }) {
           <div className={styles.wizGate}>
             <div className={styles.wizGateTitle}>Set up a language model first</div>
             <div className={styles.wizGateBody}>
-              Open Options → Ghostwriter, choose a provider, and paste an API key
+              Open Options &gt; Ghostwriter, choose a provider, and paste an API key
               (or set up the Claude Code CLI). The founding step needs a model to
               write your city&rsquo;s story.
             </div>
@@ -308,9 +329,10 @@ export function QuickstartWizard({ onClose }: { onClose: () => void }) {
                   {done.region}{done.founded ? ` · founded ${done.founded}` : ""}
                 </div>
                 <div className={styles.wizResultPremise}>{done.premise}</div>
-                <div className={styles.wizReminder}>
-                  Rename your CS2 save to <strong>{done.city_name}</strong> so future
-                  exports land in the right folder.
+                <div className={styles.wizReminder} {...cohinline}>
+                  Set your city&rsquo;s name in the game to <strong>{done.city_name}</strong> so
+                  future exports land in the right folder. The save&rsquo;s name doesn&rsquo;t
+                  count.
                 </div>
               </>
             ) : (
@@ -326,8 +348,8 @@ export function QuickstartWizard({ onClose }: { onClose: () => void }) {
                   the details.
                 </div>
                 <div className={styles.wizReminder}>
-                  Rename your CS2 save to your city&rsquo;s name so future exports
-                  land in the right folder.
+                  Give your city its name in the game so future exports land in the
+                  right folder. The save&rsquo;s name doesn&rsquo;t count.
                 </div>
               </>
             )}
@@ -339,12 +361,15 @@ export function QuickstartWizard({ onClose }: { onClose: () => void }) {
           </div>
         )}
 
-        {phase === "error" && (
+        {phase === "failed" && (
           <div className={styles.wizResult}>
             <div className={styles.wizResultName}>Founding didn&rsquo;t finish</div>
             <div className={styles.wizResultPremise}>
-              Something went wrong while founding the city
-              {lastError ? `: ${lastError}` : "."}
+              {failureError
+                ? `Something went wrong while founding the city: ${failureError}`
+                : sawRun
+                  ? "The run ended without founding the city. The chat may say why."
+                  : "The founding run didn’t start."}
             </div>
             <div className={styles.wizFooter}>
               <button type="button" className={styles.wizLater} onClick={onClose}>
@@ -359,7 +384,8 @@ export function QuickstartWizard({ onClose }: { onClose: () => void }) {
 
         {phase === "form" && (
           <>
-            <div className={styles.wizBody}>
+            <div className={styles.wizBodyWrap}>
+            <div className={styles.wizBody} ref={bodyRef}>
               {/* -- Core -- */}
               <div className={styles.wizField}>
                 <label className={styles.wizLabel}>Region</label>
@@ -389,7 +415,7 @@ export function QuickstartWizard({ onClose }: { onClose: () => void }) {
                     className={`${styles.wizCheck} ${focus.citizens ? styles.wizCheckOn : ""}`}
                     onClick={() => toggleFocus("citizens")}
                   >
-                    <span className={styles.wizCheckBox}>{focus.citizens ? "✓" : ""}</span>
+                    <span className={styles.wizCheckBox}>{focus.citizens && <Check />}</span>
                     Citizens &amp; families
                   </button>
                   <button
@@ -397,7 +423,7 @@ export function QuickstartWizard({ onClose }: { onClose: () => void }) {
                     className={`${styles.wizCheck} ${focus.civic ? styles.wizCheckOn : ""}`}
                     onClick={() => toggleFocus("civic")}
                   >
-                    <span className={styles.wizCheckBox}>{focus.civic ? "✓" : ""}</span>
+                    <span className={styles.wizCheckBox}>{focus.civic && <Check />}</span>
                     Civic &amp; political
                   </button>
                 </div>
@@ -545,7 +571,7 @@ export function QuickstartWizard({ onClose }: { onClose: () => void }) {
                           className={`${styles.wizCheck} ${m.checked ? styles.wizCheckOn : ""}`}
                           onClick={() => m.set((v) => !v)}
                         >
-                          <span className={styles.wizCheckBox}>{m.checked ? "✓" : ""}</span>
+                          <span className={styles.wizCheckBox}>{m.checked && <Check />}</span>
                           {m.label}
                         </button>
                       ))}
@@ -565,12 +591,24 @@ export function QuickstartWizard({ onClose }: { onClose: () => void }) {
                 </div>
               )}
             </div>
+            <ScrollIndicator scrollRef={bodyRef} />
+            </div>
 
+            {otherRunning && (
+              <div className={styles.wizBusy}>
+                Another run is in progress. You can found the city when it finishes.
+              </div>
+            )}
             <div className={styles.wizFooter}>
               <button type="button" className={styles.wizLater} onClick={later}>
                 Later
               </button>
-              <button type="button" className={styles.wizFound} onClick={submit}>
+              <button
+                type="button"
+                className={styles.wizFound}
+                disabled={otherRunning}
+                onClick={submit}
+              >
                 Found my city
               </button>
             </div>

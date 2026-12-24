@@ -12,7 +12,7 @@ import {
   lastErrorBinding,
   availableCommandsBinding,
   canonTreeBinding,
-  cartoExportingBinding,
+  lastNoticeBinding,
   cartoAvailableBinding,
   setupNeededBinding,
   activeEventsEnabledBinding,
@@ -22,7 +22,6 @@ import {
   quickstartAvailableBinding,
   submitPrompt,
   cancelRun,
-  refreshGeography,
   setActiveEventsEnabled,
   startQuickstart,
   dismissQuickstart,
@@ -35,6 +34,10 @@ import { FileModal } from "./FileModal";
 import { OpenEventsInbox } from "./OpenEventsInbox";
 import { QuickstartWizard } from "./QuickstartWizard";
 import { StorySettingsModal } from "./StorySettingsModal";
+import { ScrollIndicator } from "./ScrollIndicator";
+import { ClearChatButton } from "./ClearChatButton";
+import { useCartoRefresh } from "./useCartoRefresh";
+import { remPx } from "./units";
 
 // Top-level Storyteller entry. The toolbar icon (floating variant matches
 // CS2's other top-left tool mods) toggles a draggable panel with:
@@ -51,144 +54,6 @@ import { StorySettingsModal } from "./StorySettingsModal";
 // Open modals are tracked at this level (not inside CanonBrowser) so
 // closing the side panel doesn't dismiss them. Whether that's the right
 // UX is debatable — for now they stick around.
-
-// Custom scrollbar for the chat. Coherent UI doesn't render any visible
-// scrollbar — neither ::-webkit-scrollbar pseudos nor the standard
-// scrollbar-color/scrollbar-width have any effect — so we draw our own
-// track/thumb absolutely positioned over .chatWrap's right edge and wire
-// it for drag + track-click. Works in the dev harness against real Chrome
-// too, where it overlays the native scrollbar harmlessly.
-//
-// Subscribes to scroll + ResizeObserver so the thumb tracks both scrolling
-// and content-size changes (a streaming run that adds rows shrinks the
-// scrollHeight ratio; this keeps the thumb size honest). The thumb is
-// draggable and the track is click-to-jump — both translate a pixel
-// position on the track back into el.scrollTop. We use mouse events (not
-// Pointer Events / setPointerCapture, which Cohtml 1.64 doesn't reliably
-// support) and attach the move/up listeners to window for the drag's
-// lifetime so the grab survives the cursor leaving the thin track.
-function ChatScrollIndicator(props: { scrollRef: React.RefObject<HTMLDivElement> }) {
-  const [state, setState] = useState<{ topPct: number; heightPct: number; visible: boolean }>({
-    topPct: 0,
-    heightPct: 100,
-    visible: false,
-  });
-  const trackRef = useRef<HTMLDivElement | null>(null);
-
-  useEffect(() => {
-    const el = props.scrollRef.current;
-    if (!el) return;
-    const read = () => {
-      const sh = el.scrollHeight;
-      const ch = el.clientHeight;
-      if (sh <= ch) {
-        setState({ topPct: 0, heightPct: 100, visible: false });
-        return;
-      }
-      const ratio = ch / sh;
-      const heightPct = ratio * 100;
-      const maxScroll = sh - ch;
-      const scrolled = maxScroll > 0 ? el.scrollTop / maxScroll : 0;
-      const topPct = scrolled * (100 - heightPct);
-      setState({ topPct, heightPct, visible: true });
-    };
-    // Coalesce + defer the read to the next frame. The MutationObserver
-    // below fires right after rows are inserted — a layout-affecting change
-    // — and Cohtml only re-lays-out once per frame, so reading scrollHeight
-    // synchronously in that callback can return the previous (shorter)
-    // frame's value and mis-size the thumb. A requestAnimationFrame read
-    // sees the settled post-insertion layout. The flag also collapses a
-    // burst of scroll/resize/mutation events into one read per frame.
-    let raf = 0;
-    const update = () => {
-      if (raf) return;
-      raf = requestAnimationFrame(() => {
-        raf = 0;
-        read();
-      });
-    };
-    update();
-    el.addEventListener("scroll", update);
-    const ro = new ResizeObserver(update);
-    ro.observe(el);
-    // Also re-run when child count changes — ResizeObserver only fires
-    // on size changes, but if rows are added and the chat is already
-    // at max height, scrollHeight grows without a resize event.
-    const mo = new MutationObserver(update);
-    mo.observe(el, { childList: true, subtree: true });
-    return () => {
-      if (raf) cancelAnimationFrame(raf);
-      el.removeEventListener("scroll", update);
-      ro.disconnect();
-      mo.disconnect();
-    };
-  }, [props.scrollRef]);
-
-  // Drag the thumb. Pixels moved on the track map to scrollTop via the
-  // ratio of scrollable content to the thumb's travel distance.
-  const onThumbDown = (e: React.MouseEvent) => {
-    e.preventDefault();
-    e.stopPropagation(); // don't let the track's click-to-jump also fire
-    const el = props.scrollRef.current;
-    const track = trackRef.current;
-    if (!el || !track) return;
-    const startY = e.clientY;
-    const startScrollTop = el.scrollTop;
-    const trackH = track.clientHeight;
-    const sh = el.scrollHeight;
-    const ch = el.clientHeight;
-    const thumbH = trackH * (ch / sh);
-    const travel = trackH - thumbH;
-    const scrollPerPx = travel > 0 ? (sh - ch) / travel : 0;
-    const onMove = (ev: MouseEvent) => {
-      el.scrollTop = startScrollTop + (ev.clientY - startY) * scrollPerPx;
-    };
-    const onUp = () => {
-      document.removeEventListener("mousemove", onMove);
-      document.removeEventListener("mouseup", onUp);
-    };
-    // document-level listeners (matching useDrag) — proven to fire in Cohtml,
-    // and they keep the grab alive while the cursor leaves the thin track.
-    document.addEventListener("mousemove", onMove);
-    document.addEventListener("mouseup", onUp);
-  };
-
-  // Click anywhere on the track (outside the thumb) to jump so the click
-  // point becomes the thumb's new center.
-  const onTrackDown = (e: React.MouseEvent) => {
-    const el = props.scrollRef.current;
-    const track = trackRef.current;
-    if (!el || !track) return;
-    const rect = track.getBoundingClientRect();
-    const frac = rect.height > 0 ? (e.clientY - rect.top) / rect.height : 0;
-    el.scrollTop = frac * (el.scrollHeight - el.clientHeight) - el.clientHeight / 2;
-  };
-
-  if (!state.visible) return null;
-  return (
-    <div
-      ref={trackRef}
-      className={styles.scrollIndicatorTrack}
-      // Background set inline, not via the SCSS class: Cohtml drops the
-      // `background` declaration on these two elements specifically (verified via
-      // CDP — it computes transparent, while the same shorthand renders fine
-      // elsewhere), leaving the scrollbar invisible. An inline style is honored
-      // reliably.
-      style={{ backgroundColor: "rgba(255, 255, 255, 0.08)" }}
-      onMouseDown={onTrackDown}
-    >
-      <div
-        className={styles.scrollIndicatorThumb}
-        style={{
-          top: `${state.topPct}%`,
-          height: `${state.heightPct}%`,
-          backgroundColor: "rgba(255, 255, 255, 0.5)",
-        }}
-        onMouseDown={onThumbDown}
-      />
-    </div>
-  );
-}
 
 export function StorytellerToolbar() {
   const [open, setOpen] = useState(false);
@@ -208,31 +73,16 @@ export function StorytellerToolbar() {
   // integration toggle.
   const [settingsOpen, setSettingsOpen] = useState(false);
 
-  // Local "pending" state for the Refresh map button. The C# cartoExporting
-  // binding round-trips through Coherent UI, but the main thread blocks
-  // during Carto's synchronous export — so the binding flips true → false
-  // entirely while the UI can't composite a new frame, and the user sees
-  // zero visual change. Tracking pending locally guarantees instant feedback
-  // on click. Auto-clears after 6 s as a safety net.
-  const [refreshPending, setRefreshPending] = useState(false);
-  // Minimum hold timestamp: how long the pending state must stay visible
-  // regardless of when the C# side flips the binding back to false. Without
-  // this, a sub-second Carto export clears the indicator before the player
-  // can register the visual change.
-  const [refreshPendingUntil, setRefreshPendingUntil] = useState(0);
-  // Sticky post-completion confirmation. When set, the footer shows
-  // "Map updated" for a few seconds so the player knows their click did
-  // something even if they missed the "Updating…" transition.
-  const [refreshConfirm, setRefreshConfirm] = useState<string | null>(null);
+  const carto = useCartoRefresh();
 
   const messagesJson = useValue(messagesBinding);
   const isRunning = useValue(isRunningBinding);
   const tokenSummary = useValue(tokenSummaryBinding);
   const lastError = useValue(lastErrorBinding);
+  const lastNotice = useValue(lastNoticeBinding);
   const commandsJson = useValue(availableCommandsBinding);
   const canonJson = useValue(canonTreeBinding);
   const openEventsJson = useValue(openEventsBinding);
-  const cartoExporting = useValue(cartoExportingBinding);
   const cartoAvailable = useValue(cartoAvailableBinding);
   const setupNeeded = useValue(setupNeededBinding);
   const activeEventsEnabled = useValue(activeEventsEnabledBinding);
@@ -304,7 +154,7 @@ export function StorytellerToolbar() {
   }, [openEventsJson]);
 
   const scrollRef = useRef<HTMLDivElement | null>(null);
-  // Pin the chat to the bottom on new messages AND whenever the panel opens
+  // Pin the chat to the bottom on new messages, errors and notices AND whenever the panel opens
   // (the player expects to land on the latest turn, not wherever they last
   // left the scroll). A single requestAnimationFrame isn't enough: Cohtml lays
   // the freshly-mounted rows out over several frames, so the first frame reads
@@ -332,7 +182,7 @@ export function StorytellerToolbar() {
     };
     raf = requestAnimationFrame(pin);
     return () => cancelAnimationFrame(raf);
-  }, [open, messages.length]);
+  }, [open, messages.length, lastError, lastNotice]);
 
   // Mark an unseen response when the message count grows with an assistant turn
   // while the panel is closed. Tracks the prior count so a clear (count drops)
@@ -352,63 +202,16 @@ export function StorytellerToolbar() {
     if (open) setHasUnseen(false);
   }, [open]);
 
-  // Safety net: if neither the C# binding flip nor the minimum-hold timer
-  // clears refreshPending, drop it after 6 s. Catches the rare error path
-  // where Carto throws before the binding can flip back to false.
-  useEffect(() => {
-    if (!refreshPending) return;
-    const t = setTimeout(() => {
-      setRefreshPending(false);
-      setRefreshPendingUntil(0);
-    }, 6000);
-    return () => clearTimeout(t);
-  }, [refreshPending]);
-
-  // Clear pending when the C# binding goes false AND the minimum hold time
-  // has elapsed. The minimum hold makes sure a sub-second Carto export
-  // doesn't blink the "Updating…" indicator faster than the player can see.
-  useEffect(() => {
-    if (cartoExporting || !refreshPending) return;
-    const now = Date.now();
-    const remaining = refreshPendingUntil - now;
-    if (remaining <= 0) {
-      setRefreshPending(false);
-      setRefreshConfirm("Map data updated");
-    } else {
-      const t = setTimeout(() => {
-        setRefreshPending(false);
-        setRefreshConfirm("Map data updated");
-      }, remaining);
-      return () => clearTimeout(t);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cartoExporting, refreshPending, refreshPendingUntil]);
-
-  // Confirmation message clears itself after a few seconds so it doesn't
-  // permanently pin to the footer.
-  useEffect(() => {
-    if (!refreshConfirm) return;
-    const t = setTimeout(() => setRefreshConfirm(null), 4000);
-    return () => clearTimeout(t);
-  }, [refreshConfirm]);
-
-  const refreshDisabled = refreshPending || cartoExporting;
-  const handleRefreshClick = () => {
-    if (refreshDisabled) return;
-    setRefreshPending(true);
-    setRefreshPendingUntil(Date.now() + 1500);  // minimum visible hold
-    setRefreshConfirm(null);
-    refreshGeography();
-  };
-
   const panelRef = useRef<HTMLDivElement | null>(null);
   const { pos: panelPos, beginDrag } = useDrag();
   // Panel resize. Minimum is enough to leave the canon sidebar (240rem) and
   // a usable chat column (~280rem) breathing room; maximum is the viewport
   // so the player can't lose the panel off-screen. The hook clamps on every
   // move so values stay in range even on fast drags.
+  // The minimums are rem, like the stylesheet's default size.
+  const rem = remPx();
   const { size: panelSize, beginResize } = useResize({
-    minW: 560, minH: 320,
+    minW: 560 * rem, minH: 320 * rem,
     maxW: typeof window !== "undefined" ? window.innerWidth - 40 : 1920,
     maxH: typeof window !== "undefined" ? window.innerHeight - 40 : 1080,
   });
@@ -493,6 +296,7 @@ export function StorytellerToolbar() {
               </span>
             </span>
             <div className={styles.headerActions}>
+              <ClearChatButton disabled={isRunning || messages.length === 0} />
               <button
                 type="button"
                 className={styles.headerGear}
@@ -527,7 +331,7 @@ export function StorytellerToolbar() {
                   within running text, so no inline <strong>/<em>. */}
               <div className={styles.setupBannerTitle}>No language model set up yet</div>
               <div>
-                Open Options → Ghostwriter, choose a provider, and paste an API
+                Open Options &gt; Ghostwriter, choose a provider, and paste an API
                 key (or set up the Claude Code CLI). Prompts won&rsquo;t run until
                 a provider is configured.
               </div>
@@ -556,14 +360,18 @@ export function StorytellerToolbar() {
             </div>
           )}
 
-          {(refreshPending || cartoExporting) ? (
+          {carto.busy ? (
             <div className={styles.cartoBanner}>
               <span className={styles.cartoBannerDot} />
               Updating spatial data…
             </div>
-          ) : refreshConfirm ? (
+          ) : carto.outcome === "ok" ? (
             <div className={`${styles.cartoBanner} ${styles.cartoBannerOk}`}>
-              {refreshConfirm}
+              Map data updated
+            </div>
+          ) : carto.outcome === "failed" ? (
+            <div className={`${styles.cartoBanner} ${styles.cartoBannerFailed}`}>
+              Map update failed. The mod’s log has the details.
             </div>
           ) : null}
 
@@ -588,8 +396,14 @@ export function StorytellerToolbar() {
                     <span className={styles.text}>{lastError}</span>
                   </div>
                 )}
+                {lastNotice && (
+                  <div className={`${styles.row} ${styles.noticeRow}`}>
+                    <span className={styles.role}>note</span>
+                    <span className={styles.text}>{lastNotice}</span>
+                  </div>
+                )}
               </div>
-              <ChatScrollIndicator scrollRef={scrollRef} />
+              <ScrollIndicator scrollRef={scrollRef} />
               </div>
 
               <textarea
@@ -627,12 +441,12 @@ export function StorytellerToolbar() {
                   {cartoAvailable && (
                     <button
                       type="button"
-                      className={`${styles.secondary} ${refreshDisabled ? styles.secondaryPulsing : ""}`}
-                      disabled={refreshDisabled}
+                      className={`${styles.secondary} ${carto.busy ? styles.secondaryPulsing : ""}`}
+                      disabled={carto.busy}
                       title="Update spatial data via Carto. Locks the main thread briefly."
-                      onClick={handleRefreshClick}
+                      onClick={carto.refresh}
                     >
-                      {refreshDisabled ? "Updating…" : "Refresh map"}
+                      {carto.busy ? "Updating…" : "Refresh map"}
                     </button>
                   )}
                   <CommandMenu

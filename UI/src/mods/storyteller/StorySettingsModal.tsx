@@ -1,4 +1,6 @@
 import { useMemo, useRef, useState } from "react";
+import { Check } from "./Glyphs";
+import { ScrollIndicator } from "./ScrollIndicator";
 import { useValue } from "cs2/api";
 import styles from "./storyteller.module.scss";
 import { useDrag } from "./useDrag";
@@ -106,6 +108,8 @@ export function StorySettingsModal({ onClose }: { onClose: () => void }) {
     ? { top: `${pos.y}px`, left: `${pos.x}px` }
     : { top: "120rem", left: "730rem" };
 
+  const bodyRef = useRef<HTMLDivElement | null>(null);
+
   const save = () => {
     // Carry forward any integrations the editor doesn't manage (future ids),
     // then add back each wired id whose flag is on. A wired id whose toggle
@@ -135,7 +139,8 @@ export function StorySettingsModal({ onClose }: { onClose: () => void }) {
         <button type="button" className={styles.wizClose} onClick={onClose}>×</button>
       </div>
 
-      <div className={styles.wizBody}>
+      <div className={styles.wizBodyWrap}>
+      <div className={styles.wizBody} ref={bodyRef}>
         <div className={styles.wizField}>
           <label className={styles.wizLabel}>Content maturity</label>
           <PillRow
@@ -217,7 +222,7 @@ export function StorySettingsModal({ onClose }: { onClose: () => void }) {
                     className={`${styles.wizCheck} ${m.checked ? styles.wizCheckOn : ""}`}
                     onClick={() => m.set((v) => !v)}
                   >
-                    <span className={styles.wizCheckBox}>{m.checked ? "✓" : ""}</span>
+                    <span className={styles.wizCheckBox}>{m.checked && <Check />}</span>
                     {m.label}
                   </button>
                 </div>
@@ -235,6 +240,8 @@ export function StorySettingsModal({ onClose }: { onClose: () => void }) {
           Tone, region, and era shape the story itself — ask the ghostwriter in
           chat to change those (e.g. &ldquo;switch the tone to noir&rdquo;).
         </div>
+      </div>
+      <ScrollIndicator scrollRef={bodyRef} />
       </div>
 
       <div className={styles.wizFooter}>

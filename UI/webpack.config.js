@@ -10,7 +10,12 @@ const gray = (text) => `\x1b[90m${text}\x1b[0m`;
 // sanity-check that the bundle running in CS2 matches what we just
 // built. Format: yyyy-MM-dd HH:mm (local time) — short enough to fit
 // next to the panel title.
-const BUILD_TIME = new Date().toISOString().slice(0, 16).replace("T", " ");
+// toISOString is UTC, so shift by the zone offset first.
+const now = new Date();
+const BUILD_TIME = new Date(now.getTime() - now.getTimezoneOffset() * 60000)
+  .toISOString()
+  .slice(0, 16)
+  .replace("T", " ");
 
 const CSII_USERDATAPATH = process.env.CSII_USERDATAPATH;
 
