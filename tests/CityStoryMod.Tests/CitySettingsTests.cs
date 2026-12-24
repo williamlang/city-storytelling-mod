@@ -64,5 +64,26 @@ namespace CityStoryMod.Tests
             }
             finally { Directory.Delete(dir, true); }
         }
+
+        [Fact]
+        public void AnUnreadableFileIsNotOfferedForUpdate()
+        {
+            string dir = Path.Combine(Path.GetTempPath(), "citysettings-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(dir);
+            try
+            {
+                CitySettings.TryReadForUpdate(dir, out JObject missing, out _).Should().BeTrue();
+                missing.Should().BeEmpty();
+
+                File.WriteAllText(Path.Combine(dir, "settings.json"), @"{""bootstrapped"":true,");
+                CitySettings.TryReadForUpdate(dir, out _, out string error).Should().BeFalse();
+                error.Should().NotBeNullOrEmpty();
+
+                File.WriteAllText(Path.Combine(dir, "settings.json"), @"{""mine"":1}");
+                CitySettings.TryReadForUpdate(dir, out JObject settings, out _).Should().BeTrue();
+                settings.Value<int>("mine").Should().Be(1);
+            }
+            finally { Directory.Delete(dir, true); }
+        }
     }
 }

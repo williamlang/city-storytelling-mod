@@ -1009,7 +1009,15 @@ namespace CityStoryMod.Systems
                 return;
             }
 
-            JObject settings = ReadCitySettings(cityDir) ?? new JObject();
+            if (!CitySettings.TryReadForUpdate(cityDir, out JObject settings, out string readError))
+            {
+                _log.Warn($"OnSaveSettings: settings.json can't be read ({readError}); not overwriting it.");
+                _lastErrorBinding.Update(
+                    "Story settings weren't saved: settings.json in the story folder can't be read. "
+                    + "Fix or delete the file, then save again.");
+                _storySettingsScannedCityDir = null;
+                return;
+            }
             foreach ((string key, JToken _) in _editableSettings)
                 if (incoming[key] != null) settings[key] = incoming[key];
             if (incoming["integrations"] is JArray arr)

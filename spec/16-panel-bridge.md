@@ -58,6 +58,7 @@ namespace CityStoryMod.Storyteller
     public static class CitySettings
     {
         public static JObject Read(string cityDir, Action<string> warn = null);
+        public static bool TryReadForUpdate(string cityDir, out JObject settings, out string error);
         public static bool IsBootstrapped(JObject settings);
         public static string GetString(JObject settings, string key);
     }
@@ -251,7 +252,7 @@ Every read of `settings.json` goes through `CitySettings`, which never throws. A
 **`saveSettings`** writes the file directly, with no model call:
 
 1. No city dir, or a payload that isn't a JSON object: warn and stop. A blank payload is treated as `{}`.
-2. Load the current file, or start from `{}`.
+2. Load the current file with `TryReadForUpdate`; a missing file starts from `{}`. If the file is there but can't be read or parsed, warn, explain in `lastError` and stop. Writing would drop `bootstrapped` and every other key.
 3. Copy each of the six scalar keys present in the payload, and `integrations` if it is an array. Leave every other key alone, in particular `bootstrapped` and `cs2_mod_output_dir`.
 4. Write it back indented (`Formatting.Indented`). On failure, warn and stop.
 5. Publish `storySettings` rebuilt from disk, and invalidate the canon tree so that `secrets/` appears or disappears.
@@ -352,6 +353,7 @@ The game has no animated "go to". `Game.Rendering.CameraController` applies what
 | `false`, `"false"`, `"yes"`, `1`, null, an object, an array, missing, no settings | not bootstrapped, no exception |
 | `GetString` on an array, object, boolean, null or missing key | null |
 | `Read` of a missing file / a file that isn't a JSON object | null, warning only for the second |
+| `TryReadForUpdate` of a missing file / a truncated file / a valid one | true with `{}` / false with an error / true with every key |
 
 In the game: loading a save while a run is in flight leaves the new city's chat empty with no error and the panel idle; editing `secrets_visibility` in `settings.json` or saving it in Story settings shows or hides `secrets/` within about a second; a prompt appears as a user row at once and the reply streams in; editing a canon file on disk updates the browser within about a second; clicking a coordinate moves the camera even while paused; Save in Story settings changes only the listed keys of `settings.json`.
 

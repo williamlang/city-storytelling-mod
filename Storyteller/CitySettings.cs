@@ -24,6 +24,26 @@ namespace CityStoryMod.Storyteller
             }
         }
 
+        // For read-modify-write: false when a file is there but can't be read
+        // or isn't a JSON object. Writing over it would throw away every key
+        // the caller doesn't know about. A missing file gives an empty object.
+        public static bool TryReadForUpdate(string cityDir, out JObject settings, out string error)
+        {
+            settings = null;
+            error = null;
+            string path = Path.Combine(cityDir, "settings.json");
+            try
+            {
+                settings = File.Exists(path) ? JObject.Parse(File.ReadAllText(path)) : new JObject();
+                return true;
+            }
+            catch (Exception ex)
+            {
+                error = ex.Message;
+                return false;
+            }
+        }
+
         // Only `true` or `"true"` counts.
         public static bool IsBootstrapped(JObject settings)
         {
