@@ -20,7 +20,7 @@ The same text serves both, and they differ in what the model can do:
 
 - **First person, as the ghostwriter.** Rules read "I never…", not "the agent should…". The model adopts the voice it is instructed in.
 - **Hard rules are labelled.** Four rules carry a bold `**Hard rule: …**` lead: never name files or tool actions, tell story and never status, never call `AskUserQuestion`, never parse files with external tools. Keep the label.
-- **Size is a cost.** The file is about 96 KB and is billed on every run. Do not let it grow without a reason; detail that only one command needs belongs in that command's file.
+- **Size is a cost.** The file is about 95 KB and is billed on every run. Do not let it grow without a reason; detail that only one command needs belongs in that command's file.
 - **Headings are link targets.** The command files, `mod-effects.md` and the file itself refer to sections by quoted title. These titles and bold run-in leads must exist exactly:
 
 | Referred to as | Form in the file |
