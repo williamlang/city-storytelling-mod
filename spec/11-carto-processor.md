@@ -152,8 +152,8 @@ Everything runs inside one `try`. On an exception, return `Success = false` with
 7. Create `<cartoDir>/processed/districts/`. Delete every `*.md` in it, ignoring failures, so renamed districts leave no orphans. Write `<slug>.md` for each district.
 8. If there are roads, write `roads.md`, and write `roads.svg` when the renderer returns non-null, otherwise delete it. If there are no roads, delete both.
 9. Read `GeoTIFF/Elevation.tif` and `GeoTIFF/Depth.tif` once each with `SafeReadTiff`. Keep the grids for step 11: an elevation grid is about 64 MB in memory, so don't read it twice.
-10. For each grid that was read, compute its summary and, if that is non-null, write `elevation.md` or `water.md`.
-11. If there is an elevation grid or at least one road, render `map.png` from map buildings, roads, districts, footprint, grids and summaries. Write it if non-null. In every other case delete it.
+10. For each grid that was read, compute its summary and, if that is non-null, write `elevation.md` or `water.md`. Delete the file when there is no grid or no summary, so that no numbers from an earlier export stay behind.
+11. If there is an elevation grid together with at least one map tile, or at least one road, render `map.png` from map buildings, roads, districts, footprint, grids and summaries. Write it if non-null. In every other case delete it.
 12. Delete `map.svg`, an artifact of old versions, if present.
 13. Write `index.md`.
 14. Return success. `NamedBuildingsAssigned` counts named buildings that have a district. The other counts are list sizes. `ElevationWritten` and `WaterWritten` say whether the summary was non-null. `IndexPath` is the full path of `index.md`.
@@ -202,6 +202,7 @@ Why: GeoJSON requires degrees, and Carto places the map on the equator, where on
 - `features` missing or not an array gives an empty list.
 - Text properties are read as strings; a missing one is null. `Object` is compared exactly, case-sensitive.
 - A polygon feature is skipped when `geometry.coordinates` is missing, not an array or empty, or when its first element (the outer ring) is not an array of at least 3 points. Inner rings are ignored.
+- A building or road `Category` of `None` is read as null. Carto writes it for features without any category flag, so it must not be printed as if it were one.
 - A point that is not an array of at least 2 numbers is malformed. Where the table says "null slot", the vertex array keeps its length and holds null there. All later code skips null vertices.
 - A feature whose `properties` or `geometry` is JSON `null` may throw, which fails the whole run. `ParseRoads` must tolerate both and still keep the road.
 
@@ -213,7 +214,11 @@ Why: GeoJSON requires degrees, and Carto places the map on the equator, where on
 | `ParseBuildingsForMap` | same three | optional | dropped; skip the feature if fewer than 3 remain |
 | `ParseRoads` | all features | optional | null slot |
 
-**Districts.** `Slug` is `TextUtils.Slugify(Name)`, or `district-<n>` when that is null, where `n` is the number of districts parsed so far. `CartoProperties` takes every property whose JSON type is integer or float, except `Name` and `Object`. Booleans such as `Unlocked` are left out.
+**Districts.** `Slug` is `TextUtils.Slugify(Name)`, or `district-<n>` when that is null, where `n` is the number of districts parsed so far.
+
+The slug is the district's file name, so it must be unique. When several districts share one, sort them by centroid, X then Y ascending. The first keeps the slug and the others get `-2`, `-3` and so on, skipping any slug that another district has by its own name. Go by position because Carto collects features in a parallel job and doesn't keep their order between exports.
+
+`CartoProperties` takes every property whose JSON type is integer or float, except `Name` and `Object`. Booleans such as `Unlocked` are left out.
 
 **Map tiles.** `Unlocked` accepts a boolean, an integer (non-zero is true) or a string (`bool.TryParse`). Default false.
 
@@ -225,7 +230,7 @@ Why: GeoJSON requires degrees, and Carto places the map on the equator, where on
 
 ## Geometry
 
-**Centroid** of a polygon is the plain mean of its non-null vertices, including the repeated closing vertex. A square with corners (0,0) and (s,s) listed from (0,0) has its centroid at (0.4s, 0.4s). The tests pin this.
+**Centroid** of a polygon is the plain mean of its non-null vertices, without the closing vertex when it repeats the first. Counting that corner twice would pull the centroid towards it. A square with corners (0,0) and (s,s) has its centroid at (0.5s, 0.5s), whether its ring is closed or not. This holds for districts, map tiles and both kinds of building.
 
 **Bounding box** is the min and max over non-null vertices.
 
@@ -239,11 +244,12 @@ area = |Σ (a.x·b.y − b.x·a.y)| / 2
 
 Subtract one origin from every coordinate so that later numbers are small and relative to the middle of the map.
 
-- The origin is the mean of the map-tile centroids if there are map tiles, else the mean of the district centroids. With neither, do nothing.
+- With map tiles, the origin is the middle of the box around all of them. The tiles cover the whole map, so this is the game's own (0, 0), which `MapCoords` relies on. Don't use the mean of the tile centroids: some maps have tiles of very different sizes, and there the mean is hundreds of metres off.
+- Without tiles, it is the mean of the district centroids. With neither, do nothing.
 - Shift district centroids, boxes and polygons; named-building centroids; map-building centroids and polygons; map-tile centroids, boxes and polygons; and road vertices.
 - Null lists for tiles, roads and map buildings are allowed.
 
-After this step +x is east, +y is north, and units are metres. This is the frame the storyteller quotes, and `MapCoords` ([12](12-raster-and-map-image.md)) converts it back to game coordinates.
+After this step +x is east, +y is north, and units are metres. A standard map's footprint is symmetric, `(-7149, -7198) → (7149, 7198)`. This is the frame the storyteller quotes, and `MapCoords` ([12](12-raster-and-map-image.md)) converts it back to game coordinates.
 
 ### Quadrants
 
@@ -260,17 +266,27 @@ Quadrant labels are `NE`, `NW`, `SE`, `SW`.
 
 ### Adjacency
 
-Two districts are adjacent when at least 2 vertices of the first lie within 20 m of some vertex of the second.
+Two districts are adjacent when their boundaries run side by side, at most 20 m apart, for at least 40 m in total.
+
+A district's edges are its consecutive vertex pairs with wrap-around, without pairs that contain a null vertex and without edges of zero length, such as the one at the repeated closing vertex. The stretch of an edge `e` that lies beside an edge `o` is the set of points on `e` that
+
+- are at most 20 m from the infinite line through `o`, and
+- project onto `o` itself, between its two ends (inclusive).
+
+It is one interval, found by clipping `e` twice. It is empty when the two edges are more than 30° from parallel, `|cos| < 0.8660254`.
 
 For each pair `i < j`:
 
 1. Skip the pair unless the bounding boxes overlap after allowing 20 m of slack on each axis.
-2. For each vertex of district `i`, look for any vertex of district `j` at squared distance `<= 400`. Count each vertex of `i` at most once. Stop at a count of 2.
-3. If adjacent, add a border to each district with the other's name and slug, and the bearing from its own centroid to the other's.
+2. For each edge of district `i`, take the union of its stretches beside the edges of district `j`, and add up the lengths. Stop at 40 m: the districts are adjacent.
+3. If the total stays below 40 m, do the same with `i` and `j` swapped, so that the result doesn't depend on the file order.
+4. If adjacent, add a border to each district with the other's name and slug, and the bearing from its own centroid to the other's.
 
 Finally sort each district's borders by name (ordinal).
 
-Why proximity: Carto traces each boundary separately, so shared edges have slightly different vertices. Requiring two matches rejects districts that only touch at a corner.
+Why the length: Carto traces each boundary separately, so a shared border can have its vertices in different places on each side, and a long straight one may have no two vertices near each other. Why 30° and 40 m: an edge that leaves the other boundary at 30° or more is out of tolerance after at most 20 / sin 30° = 40 m, so districts that only touch at a corner don't count.
+
+Keep it fast for dozens of districts with hundreds of vertices each. Compare only the edges whose box is within 20 m of the other district's box, and keep each district's edges sorted by their smallest x, so that for each edge only a short run of the other list has to be looked at.
 
 ### Buildings in districts
 
@@ -292,7 +308,7 @@ For each named building, take the first district in parse order whose bounding b
 
 ### Road centroid and intersections
 
-`RoadGroupCentroid` is the mean of every non-null vertex of every segment in the group, or `(0, 0, false)` when there are none.
+`RoadGroupCentroid` is the mean of every non-null vertex of every segment in the group, or `(0, 0, false)` when there are none. A segment that closes on itself, such as a roundabout, counts its repeated vertex once.
 
 `ComputeIntersections`:
 
@@ -305,11 +321,11 @@ Endpoints only, because the game's road graph is made of edges that end at junct
 
 ## Building classes
 
-`ClassifyBuildingForMap` decides the colour group for `map.png`. All substring tests ignore case. First match wins.
+`ClassifyBuildingForMap` decides the colour group for `map.png`. Split `category` on commas and trim to get its flags, and compare whole flags, because `Parking` is not `Park`. All comparisons ignore case. First match wins.
 
-1. `category` starts with `Public`. Test for these substrings in order:
+1. The flags contain `Public` but not `Property`. `Public` need not come first: `Extension`, `Construction` and `Destroyed` precede it, and don't change what the building is. A zoned building (`Property`) with a service flag keeps its zone colour. Test for these flags in order:
 
-   | Contains | Class |
+   | Flag | Class |
    |---|---|
    | `Fire` | `ServiceFire` |
    | `Police` | `ServicePolice` |
@@ -318,20 +334,22 @@ Endpoints only, because the game's road graph is made of edges that end at junct
    | `Power` | `ServicePower` |
    | `Water` or `Sewage` | `ServiceWater` |
    | `Park` | `ServicePark` |
-   | `Transport` | `ServiceTransport` |
-   | anything else | `ServiceOther` |
+   | `Transportation` | `ServiceTransport` |
+   | anything else, such as `Parking` | `ServiceOther` |
 
-2. `category` contains `Decoration`: `Decoration`.
-3. `objectType` is exactly `Extractor` or `Landfill`: `Industrial`.
+2. The flags contain `Decoration`: `Decoration`.
+3. The flags contain `Extractor`, or `objectType` is exactly `Extractor` or `Landfill`: `Industrial`. The extractor's own building comes as `Object` = `Building` with that category.
 4. `TryClassifyZoning(zoning)` succeeds: that class.
 5. Name contains one of these:
 
-   | Contains | Class |
-   |---|---|
-   | `housing`, `residential`, `rent`, `apartment`, `dorm` | `Residential` |
-   | `office` | `Office` |
-   | `business`, `shop`, `store`, `retail`, `market`, `commercial` | `Commercial` |
-   | `industr`, `factory`, `warehouse`, `mill`, `plant`, `products`, `composite`, `refinery`, `mine`, `quarry`, `farm`, `forestry` | `Industrial` |
+   | Anywhere | As a whole word | Class |
+   |---|---|---|
+   | `housing`, `residential`, `apartment` | `rent(s)`, `rental(s)`, `dorm(s)`, `dormitory`, `dormitories` | `Residential` |
+   | | `office(s)` | `Office` |
+   | `business`, `retail`, `commercial` | `shop(s)`, `workshop(s)`; `store(s)`, also with `book` or `drug` in front; `market(s)`, also with `super`, `hyper` or `mini` in front | `Commercial` |
+   | `industr`, `warehouse`, `composite`, `refinery`, `quarry`, `forestry` | `factory`, `factories`, `products`, `plant(s)`, `mine(s)`, `farm(s)`, `farming`, `farmland`; `mill(s)`, also with `saw`, `steel`, `paper` or `wind` in front | `Industrial` |
+
+   The short words turn up inside unrelated names: `rent` in Brentwood, `mill` in Miller, `market` in Newmarket. The long ones only ever mean the use, and matching them anywhere also catches asset names that run words together.
 
 6. `resident > 0`: `Residential`. Else `employee > 0`: `Commercial`. Else `Other`.
 
@@ -380,7 +398,7 @@ A pixel is water when it is not NoData and is greater than 0. Assign each pixel 
 | `CoastlineCells` | water pixels with at least one of the 4 direct neighbours that is land or off the grid |
 | `CoastlineQuadrantPercent[q]` | 100 × coastline pixels in q ÷ all coastline pixels |
 | `CoastlineLengthM` | coastline pixels × metres per pixel |
-| `ShorelineRatio` | `coastline / sqrt(water × π)`, or 0 without water |
+| `ShorelineRatio` | `coastline / (2 × sqrt(water × π))`, or 0 without water. The divisor is the circumference of a circle with the same area, so a round lake gives about 1 |
 | `HighQuadrant` | quadrant of the first deepest pixel, null without water |
 | `LowQuadrant`, `StdDev` | left at null and 0 |
 | `Reading` | `ClassifyWater(PercentWater, WaterQuadrantPercent, ShorelineRatio)` |
@@ -391,7 +409,7 @@ Any division by zero yields 0. Metres per pixel is the mean of `ScaleX` and `Sca
 
 `{magnitude} — {shape}, {location}.`
 
-Magnitude and shape, where *fragmented* means `complexity > 4`:
+Magnitude and shape, where *fragmented* means `complexity > 2`:
 
 | `percent` | Magnitude | Shape, fragmented | Shape, smooth |
 |---|---|---|---|
@@ -402,12 +420,17 @@ Magnitude and shape, where *fragmented* means `complexity > 4`:
 
 Location: count the quadrants with at least 10% water. Q is the label of the wettest quadrant, the first in `NW, NE, SW, SE` order on a tie.
 
-| Quadrants at 10% or more | Location |
-|---|---|
-| 0 or 1 | `concentrated in the {Q}` |
-| 2 | `split between two sides` |
-| 3 or 4, and wettest − driest < 15 | `evenly across the map` |
-| 3 or 4, otherwise | `weighted to the {Q}` |
+| Quadrants at 10% or more | Condition | Location |
+|---|---|---|
+| 2 | | `split between two sides` |
+| 3 or 4 | wettest − driest < 15 | `evenly across the map` |
+| 3 or 4 | otherwise | `weighted to the {Q}` |
+| 0 or 1 | wettest > the other three together | `concentrated in the {Q}` |
+| 0 or 1 | exactly two quadrants above a third of the sum of all four | `split between two sides` |
+| 0 or 1 | driest ≥ half of the wettest | `evenly across the map` |
+| 0 or 1 | otherwise | `weighted to the {Q}` |
+
+The first matching row counts. With little water the point spread is small whatever the pattern, so there the quadrants are compared with each other.
 
 ## Markdown output
 
@@ -559,7 +582,7 @@ Per-quadrant water coverage:
 Coastline:
 - Cells on the water-land boundary: {CoastlineCells:N0}
 - Approximate length: {CoastlineLengthM/1000:F1} km
-- Shoreline complexity index: {ShorelineRatio:F1} (~1 = round basin, > 4 = fragmented / archipelago)
+- Shoreline complexity index: {ShorelineRatio:F1} (~1 = round basin, > 2 = fragmented / archipelago)
 - Distribution: NW {:F0}%, NE {:F0}%, SW {:F0}%, SE {:F0}%
 
 - Water cells: {WaterCells:N0} of {Pixels:N0} ({PercentWater:F1}%)
@@ -661,16 +684,29 @@ Fixtures use degrees, so 0.001° is 111.32 m. *S* is two 0.001° squares side by
 
 | Call | Expected |
 |---|---|
-| `ParseDistricts(S)` | 2 districts; slug `old-halverson`; box 0 to 111.32 m; area 111.32²; centroid at 0.4 × 111.32 on both axes |
+| `ParseDistricts(S)` | 2 districts; slug `old-halverson`; box 0 to 111.32 m; area 111.32²; centroid at 0.5 × 111.32 on both axes |
 | its `CartoProperties` | `Resident` 1500, `Employee` 320, no `Name` or `Object` |
 | `RecenterCoordinates(districts, [])` | the two centroids sum to 0 on each axis; polygons and buildings shift too |
+| `RecenterCoordinates` with a full set of map tiles, regular or of mixed sizes | the footprint is symmetric around (0, 0), and `MapCoords` turns a road vertex back into the game position it came from |
+| `RoadGroupCentroid` of a closed square line | its middle |
 | `ComputeAdjacency(S)` | Halverson borders Riverside to the `east`, and the reverse is `west` |
-| Two squares touching at one corner that is not the first square's starting vertex | no borders |
+| Two squares touching at one corner, also when it is the first vertex of the first square | no borders |
+| A square standing on the middle of another's side with one corner | no borders |
+| A 600 m side on the same line as a 2000 m side, nearest corners 700 m apart | borders |
+| Parallel sides 15 m apart; 25 m apart | borders; none |
+| Two squares sharing 60 m of a side; 30 m | borders; none |
+| Two borders made of 12 m edges with their vertices in different places | borders |
+| Each of the above with the districts in the other file order | the same |
+| Three districts with the slug `old-town` and one named `Old Town 2`, in any file order | from west to east `old-town`, `old-town-3`, `old-town-4`; the fourth keeps `old-town-2` |
+| `Process` with two adjoining districts named `Old Town` | `old-town.md` and `old-town-2.md`, each with its own area, and the index lists each area with its slug |
+| `Process` again after both rasters are gone | `elevation.md`, `water.md` and `map.png` are deleted |
 | `BearingLabel` from (0,0) to (10,0), (0,10), (−10,0), (0,−10) | `east`, `north`, `west`, `south` |
 | `BearingLabel` to (10,10), (−10,10), (−10,−10), (10,−10) | `north-east`, `north-west`, `south-west`, `south-east` |
 | `BearingLabel(5,5,5,5)` | `adjacent` |
 | `PointInPolygon` on the square 0..10 | (5,5) true; (10,5), (−1,5), (5,−1) false |
 | A building with an empty name | dropped by `ParseNamedBuildings` |
+| A building with category `None` and 20 employees | `- **Quiet Library** (20 employees)` in the district, `- **Quiet Library** in the NE` in the index |
+| A road with category `None` | `- **Bridge Boulevard** — Road, 1.50 km` … |
 | Three `Low Density Offices` with 12, 16 and 20 employees | one bullet, `**Low Density Offices** (× 3)`, `48 employees` |
 | Seven `Cairn 01` outside districts | one bullet, `**Cairn 01** (× 7)` |
 | Two `Cairn` at (100,200) and (150,250), category `Decoration` | `**Cairn** (× 2) — Decoration in the NE` |
@@ -696,11 +732,16 @@ Fixtures use degrees, so 0.001° is 111.32 m. *S* is two 0.001° squares side by
 | Input | Output |
 |---|---|
 | 0.5, [0,0,0,0], 0 | `Essentially landlocked.` |
-| 60, [61,55,69,56], 11.4 | `Water-dominated map — archipelago or island chain, evenly across the map.` |
-| 31, [24,21,35,46], 11.2 | `Heavy water — river system threaded with lakes, weighted to the SE.` |
-| 30, [28,30,32,30], 1.5 | `Heavy water — major lake or coastline, evenly across the map.` |
-| 30, [0,0,0,60], 2.0 | `Heavy water — major lake or coastline, concentrated in the SE.` |
-| 70, [68,72,70,70], 1.5 | `Water-dominated map — open sea or vast single body, evenly across the map.` |
+| 60, [61,55,69,56], 5.7 | `Water-dominated map — archipelago or island chain, evenly across the map.` |
+| 31, [24,21,35,46], 5.6 | `Heavy water — river system threaded with lakes, weighted to the SE.` |
+| 30, [28,30,32,30], 2.0 | `Heavy water — major lake or coastline, evenly across the map.` |
+| 30, [28,30,32,30], 2.1 | `Heavy water — river system threaded with lakes, evenly across the map.` |
+| 30, [0,0,0,60], 1.0 | `Heavy water — major lake or coastline, concentrated in the SE.` |
+| 70, [68,72,70,70], 1.2 | `Water-dominated map — open sea or vast single body, evenly across the map.` |
+| any low coverage, [4,4,4,4] or [9,11,9,9] | … `, evenly across the map.` |
+| any low coverage, [1,9,2,1] | … `, concentrated in the NE.` |
+| any low coverage, [8,7,1,0] | … `, split between two sides.` |
+| any low coverage, [0,7,5,4] | … `, weighted to the NE.` |
 
 Water summaries, through `TryProcessWater` on a synthetic `Depth.tif`:
 
@@ -708,7 +749,8 @@ Water summaries, through `TryProcessWater` on a synthetic `Depth.tif`:
 |---|---|
 | 6×6 land with a 2×2 lake inside, 10 m per pixel | 4 water cells, 4 coastline cells, 40 m |
 | 4×4 all water | 16 water cells, 12 coastline cells |
-| 10×10 with a centred 6×6 lake | 36 water cells, 20 coastline cells, ratio about 1.88 |
+| 10×10 with a centred 6×6 lake | 36 water cells, 20 coastline cells, ratio about 0.94 |
+| 200×200 with a round lake of radius 80 | ratio between 0.85 and 1.05 |
 
 `QuadrantOf` on a 4×4 grid: 0 → `NW`, 3 → `NE`, 12 → `SW`, 15 → `SE`, −1 → null.
 
@@ -720,6 +762,11 @@ Water summaries, through `TryProcessWater` on a synthetic `Depth.tif`:
 | `Sewage Outlet`, `Public, Sewage`, `Building`, 0, 0 | `ServiceWater` |
 | `Cargo Terminal`, `Public, Transportation`, `Building`, 0, 32 | `ServiceTransport` |
 | `Radio Mast`, `Public, Communication`, `Building`, 0, 10 | `ServiceOther` |
+| `Small Parking Lot`, `Public, Parking`, `Building`, 0, 0 | `ServiceOther` |
+| `Harbor Park`, `Public, Park, Parking`, `Building`, 0, 0 | `ServicePark` |
+| `Extra Wing`, `Extension, Public, Education`, `Building`, 0, 0 | `ServiceEducation` |
+| `New Clinic`, `Construction, Public, Health`, `Building`, 0, 0 | `ServiceHealth` |
+| `NA Mixed Housing`, `Property, Public, Police`, `Building`, 40, 6 | `Residential` |
 | `Cairn 03`, `Decoration`, `Building`, 0, 0 | `Decoration` |
 | `NA Mixed Housing`, `Property`, `Building`, 36, 13 | `Residential` |
 | `Low Density Offices`, `Property`, `Building`, 0, 16 | `Office` |
@@ -727,24 +774,18 @@ Water summaries, through `TryProcessWater` on a synthetic `Depth.tif`:
 | `Hayloft Steakhouse`, `Property`, `Building`, 0, 14 | `Commercial` |
 | `Brennan Antiques`, `Property`, `Building`, 0, 0 | `Other` |
 | `Oil Field`, `Property`, `Extractor`, 0, 20 | `Industrial` |
+| `Oil Rig 02`, `Extractor`, `Building`, 0, 0 | `Industrial` |
+| `Brentwood Grill`, `Property`, `Building`, 0, 8 | `Commercial` |
+| `Miller Place`, `Newmarket Terrace` or `Jasmine Court`, `Property`, `Building`, 6, 0 | `Residential` |
+| `Valley Sawmill`, `Property`, `Building`, 0, 0 | `Industrial` |
 | `Hayloft Steakhouse`, `Property`, `Building`, 0, 14, `Office` | `Office` |
 | `Hayloft Steakhouse`, `Property`, `Building`, 20, 5, `Commercial, Residential` | `Commercial` |
 | `NA Low Density Housing`, `Property`, `Building`, 3, 0, `None` | `Residential` |
+
+With a current culture that uses other group, decimal and minus signs, every markdown file and `roads.svg` come out unchanged.
 
 `roads.svg`: starts with `<?xml`. An empty road list gives null, and so does a single horizontal road with no footprint. An 80 m `Tiny Roundabout` gets no label. Of two highways crossing at the same centroid, exactly one is labelled. `A & B <Road>` appears as `A &amp; B &lt;Road&gt;`.
 
 ## Known issues
 
-- **The origin is about 90 m off the map centre.** Counting the closing vertex twice pulls each tile's centroid toward its first corner, the south-east one in Carto's output. On a standard map the origin lands about 62 m east and 63 m south of the true centre, which is why the footprint prints as `(-7211, -7135) → (7087, 7260)` instead of symmetric. Distances and directions are unaffected. Clicking a coordinate in the panel puts the camera off by the same amount, because `MapCoords` assumes the true centre.
-- **The shoreline index of a round lake is about 1.8, not 1.** The divisor `sqrt(water × π)` is half a circle's circumference. The "~1 = round basin" text in `water.md` is therefore misleading. The threshold of 4 was tuned against these values, so change both together or neither.
-- **Low, even water coverage is called "concentrated".** With no quadrant at 10%, the text still names one.
-- **A corner touch can count as adjacency.** When the shared corner is the first vertex of the earlier district, its repeated closing vertex supplies the second match.
-- **Long straight shared borders can be missed.** Only vertices are compared, so two districts that share an edge but have no two vertices within 20 m of each other are not adjacent.
-- **`elevation.md` and `water.md` can go stale.** Unlike the road files, they are not deleted when a later export has no raster.
-- **Districts with the same slug overwrite each other's file.** The index still lists both.
-- **Service extensions and unfinished services are not drawn as services.** Their category starts with `Extension` or `Construction` instead of `Public`, so they fall through to the name and headcount rules.
-- **Parking counts as a park.** `Public, Parking` contains `Park`, so car parks get the park colour.
-- **Extractors are usually grey.** The current request makes Carto report them with `Object` = `Building` and `Category` = `Extractor`. Step 3 looks only at `Object`.
-- **A category of `None` is printed literally**, as in `**Brutalist Local Library** — None (20 employees)`.
-- **Name rules match inside words.** `rent` matches `Brentwood` and `mill` matches `Miller`. This only matters when zoning is missing.
-- **Three water counts follow the system culture.** The original formats `WaterCells`, `CoastlineCells` and `Pixels` without the invariant culture, so their thousands separators vary by locale. Using the invariant culture, as specified above, is the safe choice.
+- **A spread-out junction can be split or missed.** `ComputeIntersections` counts endpoints per fixed 50 m cell. Segments that meet in one node always share a cell. At an interchange or between split carriageways the ends are metres apart, and when a cell border runs between them the junction is listed twice, each time with part of its roads, or not at all.

@@ -156,6 +156,30 @@ namespace CityStoryMod.Tests
         }
 
         [Fact]
+        public void DrawPolylines_blends_joints_and_crossings_once()
+        {
+            var r = new Raster(40, 40);
+            r.Clear(new Rgba(0, 0, 0));
+            // A bent line, one that continues it, and one that crosses it.
+            var lines = new (System.Collections.Generic.IReadOnlyList<double>, System.Collections.Generic.IReadOnlyList<double>)[]
+            {
+                (new double[] { 5, 20, 20 }, new double[] { 10, 10, 25 }),
+                (new double[] { 20, 35 }, new double[] { 25, 25 }),
+                (new double[] { 12, 12 }, new double[] { 2, 18 }),
+            };
+            r.DrawPolylines(lines, 3, new Rgba(255, 255, 255, 128));
+
+            var seen = new System.Collections.Generic.HashSet<byte>();
+            for (int i = 0; i < r.Pixels.Length; i += 4) seen.Add(r.Pixels[i]);
+            seen.Should().BeEquivalentTo(new byte[] { 0, 128 });
+            PixelAt(r, 20, 10).R.Should().Be(128);   // bend
+            PixelAt(r, 20, 25).R.Should().Be(128);   // joint of two lines
+            PixelAt(r, 12, 10).R.Should().Be(128);   // crossing
+            PixelAt(r, 30, 25).R.Should().Be(128);
+            PixelAt(r, 30, 10).R.Should().Be(0);
+        }
+
+        [Fact]
         public void ToPng_roundtrips_through_encoder()
         {
             var r = new Raster(8, 6);

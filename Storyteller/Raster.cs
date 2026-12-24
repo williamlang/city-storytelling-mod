@@ -218,6 +218,25 @@ namespace CityStoryMod.Storyteller
                 DrawThickSegment(px[i], py[i], px[i + 1], py[i + 1], width, c);
         }
 
+        // Strokes a set of polylines as one shape: a pixel covered by several
+        // segments or several lines is blended once. Drawing translucent lines
+        // one by one instead would darken every joint and crossing, because the
+        // round caps overlap there.
+        public void DrawPolylines(IEnumerable<(IReadOnlyList<double> xs, IReadOnlyList<double> ys)> lines, double width, Rgba c)
+        {
+            var coverage = new Raster(Width, Height);
+            var solid = new Rgba(255, 255, 255);
+            foreach (var line in lines) coverage.DrawPolyline(line.xs, line.ys, width, solid);
+
+            byte[] covered = coverage.Pixels;
+            for (int y = 0; y < Height; y++)
+            {
+                int alphaIdx = y * Width * 4 + 3;
+                for (int x = 0; x < Width; x++, alphaIdx += 4)
+                    if (covered[alphaIdx] != 0) BlendPixel(x, y, c);
+            }
+        }
+
         public byte[] ToPng() => PngWriter.Encode(Pixels, Width, Height);
     }
 }

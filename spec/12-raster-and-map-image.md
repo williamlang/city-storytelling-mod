@@ -53,7 +53,7 @@ An entry is uint16 tag, uint16 type, uint32 count, uint32 value-or-offset. Ignor
 | 339 | SampleFormat | 1 and 3 mean unsigned; anything else, or absent, means signed |
 | 33550 | ModelPixelScale | doubles at the given offset: the first is `ScaleX`, the second `ScaleY`. Read only when count ≥ 2 and 16 bytes are available there; otherwise both stay 0 |
 
-For the numeric tags, a SHORT (type 3) is the value masked with `0xFFFF`. Any other type is the full 32-bit value.
+For the numeric tags, a SHORT (type 3) fills the first two bytes of the value field. Read as a 32-bit number, that is the low half (`value & 0xFFFF`) in a little-endian file and the high half (`value >> 16`) in a big-endian one. Any other type is the full 32-bit value.
 
 StripOffsets: count 0 gives 8. Count 1 with type LONG (4) is the value itself. Otherwise the value points to a table; take its first uint32, or 8 if that lies past the end of the file. A result of 0 becomes 8. All pixels are then read contiguously from that offset, without looking at later strips.
 
@@ -133,6 +133,7 @@ internal sealed class Raster
     public void FillPolygon(IReadOnlyList<double> xs, IReadOnlyList<double> ys, Rgba c);
     public void DrawThickSegment(double x0, double y0, double x1, double y1, double width, Rgba c);
     public void DrawPolyline(IReadOnlyList<double> px, IReadOnlyList<double> py, double width, Rgba c);
+    public void DrawPolylines(IEnumerable<(IReadOnlyList<double> xs, IReadOnlyList<double> ys)> lines, double width, Rgba c);
     public byte[] ToPng();             // PngWriter.Encode(Pixels, Width, Height)
 }
 ```
@@ -159,7 +160,9 @@ out = (c·a + dst·(255 − a)) / 255        alpha becomes 255
 
 **`DrawThickSegment`** fills the rectangle of the given full width along the segment with `FillPolygon`, then fills a circle of radius `width / 2` at each end. A segment shorter than `1e-6` is just one circle.
 
-**`DrawPolyline`** draws one thick segment per consecutive pair. It does nothing with fewer than 2 points or lists of different lengths.
+**`DrawPolyline`** draws one thick segment per consecutive pair. It does nothing with fewer than 2 points or lists of different lengths. Use it for opaque colours: a translucent one gets darker wherever the round ends of two segments overlap.
+
+**`DrawPolylines`** strokes all lines as one shape. It draws them opaque onto an empty raster of the same size, then blends the colour once into every pixel that was covered there. Joints, crossings and shared stretches look like the rest of the line. It costs one pass over the image per call, so call it once per layer rather than once per line.
 
 ## map.png
 
@@ -188,17 +191,19 @@ A standard map gives 1248 × 1256. The road list must not be null; the district,
 | # | Layer | Drawn as |
 |---|---|---|
 | 1 | Background | `Clear` with `#1a2330`; visible only in the padding and where terrain is missing |
-| 2 | Terrain and water | 192 × 192 cells, only with an elevation grid |
+| 2 | Terrain and water | 192 × 192 cells, only with an elevation grid and at least one map tile |
 | 3 | Zoning | footprint fill for the zoned classes |
-| 4 | District outlines | 1.0 px, white at alpha 140, no fill. One segment from each vertex to the next, and always one from the last back to the first |
-| 5 | Unnamed roads | 1.0 px, `(40, 40, 40)` at alpha 178 |
+| 4 | District outlines | 1.0 px, white at alpha 140, no fill, all in one `DrawPolylines` call. Each line runs through every vertex and back to the first |
+| 5 | Unnamed roads | 1.0 px, `(40, 40, 40)` at alpha 178, all in one `DrawPolylines` call |
 | 6 | Named roads | 2.6 px for highways, else 1.6 px, opaque |
 | 7 | Services | footprint fill, plus a disc of radius 3.2 px at the centroid |
 | 8 | North arrow | white, top right |
 
-Buildings without a polygon and roads with fewer than 2 vertices are skipped. Null vertices are dropped, and a fill needs at least 3 left. Outlines close even when the ring already repeats its first vertex, as Carto's do; the zero-length segment leaves a slightly brighter dot there.
+Buildings without a polygon and roads with fewer than 2 vertices are skipped. Null vertices are dropped, and a fill needs at least 3 left. One call per translucent layer matters for the roads: Carto cuts them into a segment per block, and blending each segment on its own would put a dark dot on every junction.
 
-**Terrain.** Downsample elevation, and depth if present, to 192 × 192. Cells are `drawW / 192` by `drawH / 192`, starting at (24, 24), drawn row by row from the top left. Fill each with `FillRect`, adding 0.6 px to its width and height so no gaps show between cells.
+**Terrain.** The rasters always cover the whole map, so they are drawn only when the extent does too, which means `footprint.TileCount > 0`. An extent that comes from districts or roads is only part of the map; there the background stays visible.
+
+Downsample elevation, and depth if present, to 192 × 192. Cells are `drawW / 192` by `drawH / 192`, starting at (24, 24), drawn row by row from the top left. Fill each with `FillRect`, adding 0.6 px to its width and height so no gaps show between cells.
 
 - The elevation range is the summary's `Min` and `Max`. Without a summary, use the range of the downsampled cells, ignoring empty ones.
 - The maximum depth is the water summary's `Max` when it is above 0, else 1.
@@ -268,13 +273,13 @@ public static class MapCoords
 }
 ```
 
-Converts the storyteller's coordinates (metres from the map origin, +x east, +y north) to game world space (+x east, +z north), so the camera can fly to a place the storyteller mentions ([16](16-panel-bridge.md)):
+Converts the storyteller's coordinates (metres from the map centre, +x east, +y north) to game world space (+x east, +z north), so the camera can fly to a place the storyteller mentions ([16](16-panel-bridge.md)):
 
 ```
 worldX = x / XScale        worldZ = y / ZScale
 ```
 
-There is no axis swap and no sign change. The scales were measured. They come from combining Carto's UTM projection with the flat 111,320 m per degree used in [11](11-carto-processor.md), and they match a real export, where a 14,336 m map prints as 14.30 km × 14.40 km. If clicked coordinates land visibly off target, this is the place to correct it.
+There is no axis swap, no sign change and no offset: the recentring in [11](11-carto-processor.md) puts the origin on the game's (0, 0) whenever the export has map tiles. The scales were measured. They come from combining Carto's UTM projection with the flat 111,320 m per degree used in [11](11-carto-processor.md), and they match a real export, where a 14,336 m map prints as 14.30 km × 14.40 km. If clicked coordinates land visibly off target, this is the place to correct it.
 
 ## Acceptance
 
@@ -289,6 +294,7 @@ There is no axis swap and no sign change. The scales were measured. They come fr
 | No ModelPixelScale | both 0 |
 | Compression patched to 5 | `InvalidDataException` containing `Compressed` |
 | BitsPerSample patched to 8 | `InvalidDataException` containing `BitsPerSample` |
+| The same layout in big-endian order (`MM`) | the same size and pixels |
 
 **PngWriter**
 
@@ -312,6 +318,7 @@ Any standard decoder must open the result and return the same pixels.
 | White at alpha 128 over black | channel between 120 and 135, alpha 255 |
 | Triangle (2,2), (2,16), (16,16) on 20×20 | (4,14) painted; (15,3) not |
 | 3 px segment (2,10) to (18,10) on 20×20 | (10,10) painted; (10,2) not |
+| `DrawPolylines` at alpha 128 with a bend, a joint of two lines and a crossing | every painted pixel has the same colour |
 
 **map.png**
 
@@ -320,6 +327,9 @@ Any standard decoder must open the result and return the same pixels.
 | No roads, districts, buildings or rasters, and a footprint without geometry | null |
 | 3200 × 3200 m footprint with a 32×32 elevation grid | a valid PNG, 1248 × 1248 |
 | The same grid with depth, water summary and roads | a valid PNG |
+| An elevation grid and a footprint with `TileCount` 0 | the same image as without the grid |
+| An unnamed road cut in two at a vertex | the same image as the uncut road |
+| A district ring with and without the repeated first vertex | the same image |
 | `TerrainCellRgba(0, 5, 0, 1000, 10)` | true; blue is the largest channel |
 | `TerrainCellRgba(int.MinValue, 0, 0, 1000, 10)` | false |
 | `TerrainCellRgba(1000, 0, 0, 1000, 10)` | true; every channel above 200 |
@@ -330,8 +340,4 @@ Any standard decoder must open the result and return the same pixels.
 
 ## Known issues
 
-- **Big-endian files don't work.** The byte order is honoured everywhere except in SHORT tag values. Those sit in the high half of the value field in `MM` files, so the mask yields 0 and the reader reports a missing width. Carto writes `II` on every platform the game supports.
 - **Water looks wider on the image than it is.** NoData is skipped in the average, so a single water pixel turns its whole cell (about 75 m) blue. This keeps narrow rivers visible. The percentages in `water.md` come from the full-resolution grid and are not affected.
-- **Terrain is misplaced without map tiles.** The rasters always cover the whole map but are stretched over the extent. If the extent had to come from districts or roads, terrain and buildings do not line up.
-- **Translucent lines have darker joints.** Each segment's round caps blend over its neighbours, which shows as dots along district outlines and unnamed roads.
-- **The camera lands about 90 m off.** `MapCoords` assumes the storyteller's origin is the map centre. See the first known issue in [11](11-carto-processor.md).

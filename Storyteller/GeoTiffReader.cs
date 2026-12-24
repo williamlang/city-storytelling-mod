@@ -179,11 +179,12 @@ namespace CityStoryMod.Storyteller
         // Field types 3 (SHORT, ushort) and 4 (LONG, uint) both fit in the
         // 4-byte inline slot. Carto uses SHORT for ImageWidth/ImageLength /
         // BitsPerSample / Compression / SamplesPerPixel / SampleFormat.
-        // For SHORT the value lives in the low 2 bytes of the inline slot
-        // when count=1.
+        // A SHORT with count=1 sits in the first 2 bytes of the slot. Read as
+        // one 32-bit value, those are the low half in a little-endian file and
+        // the high half in a big-endian one.
         static uint ReadInlineShort(ushort type, uint valueOrOffset, bool littleEndian)
         {
-            if (type == 3 /*SHORT*/) return valueOrOffset & 0xFFFFu;
+            if (type == 3 /*SHORT*/) return littleEndian ? valueOrOffset & 0xFFFFu : valueOrOffset >> 16;
             if (type == 4 /*LONG*/) return valueOrOffset;
             // Carto's TagTypeTable shows ImageWidth = SHORT, but accept LONG
             // too in case a future Carto version widens the type.

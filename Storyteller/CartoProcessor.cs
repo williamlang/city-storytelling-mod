@@ -4,6 +4,7 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Text.RegularExpressions;
 using Newtonsoft.Json.Linq;
 
 namespace CityStoryMod.Storyteller
@@ -34,16 +35,20 @@ namespace CityStoryMod.Storyteller
         // cos(lat) factor; it doesn't today.)
         const double DegreesToMetersAtEquator = 111320.0;
 
-        // Two districts count as adjacent if at least this many of their
-        // boundary vertices land within VertexAdjacencyToleranceMeters of a
-        // vertex on the other polygon. Carto traces each polygon's boundary
-        // independently, so adjacent districts that share an edge may have
-        // slightly different vertex placements along it — exact-match
-        // detection is too brittle, but a 20 m / ≥2-pairs proximity check is
-        // robust for CS2's cell-grid districts while still rejecting
-        // accidental corner kisses (where only one vertex pair would match).
-        const double VertexAdjacencyToleranceMeters = 20.0;
-        const int MinClosePairsForAdjacency = 2;
+        // Two districts are adjacent when their boundaries run side by side, at
+        // most AdjacencyToleranceMeters apart, for at least
+        // MinSharedBorderMeters. Carto traces each polygon independently, so a
+        // shared border can have its vertices in different places on each side,
+        // and a long straight one may have none near each other. Its length is
+        // what both sides agree on.
+        //
+        // Side by side means within 30° of parallel. An edge that leaves the
+        // other boundary at a steeper angle is out of tolerance after at most
+        // 20 m / sin 30° = 40 m, so together with the minimum length this
+        // rejects districts that only touch at a corner.
+        const double AdjacencyToleranceMeters = 20.0;
+        const double MinSharedBorderMeters = 40.0;
+        const double MinSharedBorderCosine = 0.8660254;   // cos 30°
 
         public class Result
         {
@@ -85,9 +90,10 @@ namespace CityStoryMod.Storyteller
             // water pixels with at least one 4-neighbor that is land. Length
             // is meters using the TIFF's ModelPixelScale; 0 when scale was
             // unavailable. CoastlineQuadrantPercent slices the coast-cell
-            // count by quadrant. ShorelineRatio = coastline cells /
-            // sqrt(water cells × π) — a roughness index where 1.0 ≈ a circle
-            // and higher values indicate islands / inlets / convoluted shore.
+            // count by quadrant. ShorelineRatio = coastline cells / the
+            // circumference of a circle with the same water area — a roughness
+            // index where 1.0 ≈ a circle and higher values indicate islands /
+            // inlets / convoluted shore.
             public long CoastlineCells;
             public double CoastlineLengthM;
             public double[] CoastlineQuadrantPercent;
@@ -198,23 +204,30 @@ namespace CityStoryMod.Storyteller
                 GeoTiffReader.Grid elevGrid = SafeReadTiff(Path.Combine(cartoDir, "GeoTIFF", "Elevation.tif"));
                 GeoTiffReader.Grid depthGrid = SafeReadTiff(Path.Combine(cartoDir, "GeoTIFF", "Depth.tif"));
 
+                // A chunk without a raster behind it is deleted, like the road
+                // files: it would describe an earlier export.
+                string elevationPath = Path.Combine(processedDir, "elevation.md");
                 RasterSummary elevation = elevGrid != null ? ComputeElevationSummary(elevGrid) : null;
-                if (elevation != null) File.WriteAllText(Path.Combine(processedDir, "elevation.md"), RenderElevationMarkdown(elevation));
+                if (elevation != null) File.WriteAllText(elevationPath, RenderElevationMarkdown(elevation));
+                else { try { File.Delete(elevationPath); } catch { } }
 
+                string waterPath = Path.Combine(processedDir, "water.md");
                 RasterSummary water = depthGrid != null ? ComputeWaterSummary(depthGrid) : null;
-                if (water != null) File.WriteAllText(Path.Combine(processedDir, "water.md"), RenderWaterMarkdown(water));
+                if (water != null) File.WriteAllText(waterPath, RenderWaterMarkdown(water));
+                else { try { File.Delete(waterPath); } catch { } }
 
                 result.ElevationWritten = elevation != null;
                 result.WaterWritten = water != null;
 
                 // Combined map: terrain (hypsometric) + water (depth-shaded) +
-                // districts + roads in one PNG. Renders when there's at least
-                // an elevation grid OR a road network to draw. This is the
-                // agent's visual anchor — a raster it can actually see, unlike
-                // the prior SVG (which came back as multi-MB XML text).
+                // districts + roads in one PNG. Renders when there's terrain
+                // (which takes the map tiles to place it) OR a road network to
+                // draw. This is the agent's visual anchor — a raster it can
+                // actually see, unlike the prior SVG (which came back as
+                // multi-MB XML text).
                 string combinedMapPath = Path.Combine(processedDir, "map.png");
                 string staleSvgPath = Path.Combine(processedDir, "map.svg");
-                if (elevGrid != null || roads.Count > 0)
+                if ((elevGrid != null && mapTiles.Count > 0) || roads.Count > 0)
                 {
                     byte[] combined = RenderCombinedMapPng(roads, districts, mapBuildings, footprint, elevGrid, depthGrid, elevation, water);
                     if (combined != null) File.WriteAllBytes(combinedMapPath, combined);
@@ -408,30 +421,76 @@ namespace CityStoryMod.Storyteller
                 districts.Add(d);
             }
 
+            MakeSlugsUnique(districts);
             return districts;
+        }
+
+        // The slug is the district's file name, so two districts that share one
+        // would overwrite each other's file. All but the first get "-2", "-3"…,
+        // skipping any slug that a district has by its own name.
+        //
+        // "First" is by position, west to east, then south to north. Carto
+        // collects features in a parallel job, so their order in the file can
+        // change from one export to the next, and canon that refers to a file
+        // would end up pointing at the other district.
+        static void MakeSlugsUnique(List<District> districts)
+        {
+            var taken = new HashSet<string>(districts.Select(d => d.Slug), StringComparer.Ordinal);
+            var shared = districts.GroupBy(d => d.Slug, StringComparer.Ordinal).Where(g => g.Count() > 1).ToList();
+            foreach (var group in shared)
+            {
+                int n = 2;
+                foreach (var d in group.OrderBy(x => x.CentroidX).ThenBy(x => x.CentroidY).Skip(1))
+                {
+                    while (!taken.Add(group.Key + "-" + n)) n++;
+                    d.Slug = group.Key + "-" + n;
+                }
+            }
+        }
+
+        // GeoJSON closes a ring by repeating its first point at the end. A mean
+        // over all points would count that corner twice and lean towards it, so
+        // centroids leave the repeat out.
+        static int CountWithoutClosingPoint(IReadOnlyList<double[]> points)
+        {
+            int n = points.Count;
+            if (n < 2) return n;
+            double[] first = points[0], last = points[n - 1];
+            bool closed = first != null && last != null && first[0] == last[0] && first[1] == last[1];
+            return closed ? n - 1 : n;
+        }
+
+        // Mean of a ring's corners. False when it has no usable point.
+        static bool TryMeanPoint(IReadOnlyList<double[]> ring, out double x, out double y)
+        {
+            double sumX = 0, sumY = 0;
+            int n = 0;
+            int count = CountWithoutClosingPoint(ring);
+            for (int i = 0; i < count; i++)
+            {
+                if (ring[i] == null) continue;
+                sumX += ring[i][0];
+                sumY += ring[i][1];
+                n++;
+            }
+            x = n > 0 ? sumX / n : 0;
+            y = n > 0 ? sumY / n : 0;
+            return n > 0;
         }
 
         static void ComputeGeometry(District d)
         {
-            double sumX = 0, sumY = 0;
             d.MinX = double.PositiveInfinity; d.MinY = double.PositiveInfinity;
             d.MaxX = double.NegativeInfinity; d.MaxY = double.NegativeInfinity;
-            int n = 0;
             foreach (var p in d.Polygon)
             {
                 if (p == null) continue;
-                sumX += p[0]; sumY += p[1];
                 if (p[0] < d.MinX) d.MinX = p[0];
                 if (p[1] < d.MinY) d.MinY = p[1];
                 if (p[0] > d.MaxX) d.MaxX = p[0];
                 if (p[1] > d.MaxY) d.MaxY = p[1];
-                n++;
             }
-            if (n > 0)
-            {
-                d.CentroidX = sumX / n;
-                d.CentroidY = sumY / n;
-            }
+            TryMeanPoint(d.Polygon, out d.CentroidX, out d.CentroidY);
             d.AreaM2 = PolygonArea(d.Polygon);
         }
 
@@ -456,12 +515,11 @@ namespace CityStoryMod.Storyteller
 
         internal static void ComputeAdjacency(List<District> districts)
         {
-            // Proximity-pair adjacency. For each district pair, count how many
-            // vertices of A land within VertexAdjacencyToleranceMeters of any
-            // vertex of B. Bbox-overlap check first to skip obviously non-
-            // adjacent pairs cheaply.
-            double tol = VertexAdjacencyToleranceMeters;
-            double tolSq = tol * tol;
+            // Bbox-overlap check first to skip obviously non-adjacent pairs
+            // cheaply. Either side may be the one whose edges line up with the
+            // other's, so both are tried.
+            double tol = AdjacencyToleranceMeters;
+            var edges = districts.Select(BuildEdges).ToList();
 
             for (int i = 0; i < districts.Count; i++)
             {
@@ -471,26 +529,13 @@ namespace CityStoryMod.Storyteller
                     var b = districts[j];
                     if (!BoundingBoxesOverlap(a, b, tol)) continue;
 
-                    int closePairs = 0;
-                    foreach (var va in a.Polygon)
-                    {
-                        if (va == null) continue;
-                        foreach (var vb in b.Polygon)
-                        {
-                            if (vb == null) continue;
-                            double dx = va[0] - vb[0];
-                            double dy = va[1] - vb[1];
-                            if (dx * dx + dy * dy <= tolSq)
-                            {
-                                closePairs++;
-                                if (closePairs >= MinClosePairsForAdjacency) goto adjacent;
-                                break;  // only count each va once
-                            }
-                        }
-                    }
-                    continue;
+                    // Only edges near the other district can border on it. This
+                    // keeps the pairwise comparison below small for districts
+                    // with hundreds of vertices.
+                    var nearB = edges[i].Where(e => e.IsNear(b.MinX, b.MinY, b.MaxX, b.MaxY, tol)).ToList();
+                    var nearA = edges[j].Where(e => e.IsNear(a.MinX, a.MinY, a.MaxX, a.MaxY, tol)).ToList();
+                    if (!RunsAlongside(nearB, nearA) && !RunsAlongside(nearA, nearB)) continue;
 
-                adjacent:
                     a.Borders.Add(new DistrictBorder
                     {
                         Name = b.Name,
@@ -512,35 +557,139 @@ namespace CityStoryMod.Storyteller
             }
         }
 
+        // One side of a district polygon.
+        class Edge
+        {
+            public double X, Y;                // start
+            public double DirX, DirY, Length;  // unit direction
+            public double MinX, MinY, MaxX, MaxY;
+
+            public bool IsNear(double minX, double minY, double maxX, double maxY, double distance)
+                => MinX - distance <= maxX && MaxX + distance >= minX
+                && MinY - distance <= maxY && MaxY + distance >= minY;
+        }
+
+        // The district's sides, sorted by MinX for the sweep in RunsAlongside.
+        static List<Edge> BuildEdges(District d)
+        {
+            var edges = new List<Edge>(d.Polygon.Length);
+            for (int i = 0; i < d.Polygon.Length; i++)
+            {
+                var p = d.Polygon[i];
+                var q = d.Polygon[(i + 1) % d.Polygon.Length];
+                if (p == null || q == null) continue;
+                double dx = q[0] - p[0], dy = q[1] - p[1];
+                double length = Math.Sqrt(dx * dx + dy * dy);
+                if (length < 1e-6) continue;   // the repeated closing vertex
+                edges.Add(new Edge
+                {
+                    X = p[0], Y = p[1],
+                    DirX = dx / length, DirY = dy / length, Length = length,
+                    MinX = Math.Min(p[0], q[0]), MaxX = Math.Max(p[0], q[0]),
+                    MinY = Math.Min(p[1], q[1]), MaxY = Math.Max(p[1], q[1]),
+                });
+            }
+            edges.Sort((x, y) => x.MinX.CompareTo(y.MinX));
+            return edges;
+        }
+
+        // True when `edges` run side by side with `others` for at least
+        // MinSharedBorderMeters in total. Both lists are sorted by MinX, so for
+        // each edge only a short run of the other list can be near it.
+        static bool RunsAlongside(List<Edge> edges, List<Edge> others)
+        {
+            if (others.Count == 0) return false;
+            double widest = others.Max(o => o.MaxX - o.MinX);
+            int first = 0;
+            double shared = 0;
+            var stretches = new List<(double from, double to)>();
+            foreach (var e in edges)
+            {
+                while (first < others.Count && others[first].MinX + widest + AdjacencyToleranceMeters < e.MinX) first++;
+
+                stretches.Clear();
+                for (int k = first; k < others.Count; k++)
+                {
+                    var o = others[k];
+                    if (o.MinX - AdjacencyToleranceMeters > e.MaxX) break;
+                    if (!o.IsNear(e.MinX, e.MinY, e.MaxX, e.MaxY, AdjacencyToleranceMeters)) continue;
+                    if (TryGetSharedStretch(e, o, out double from, out double to)) stretches.Add((from, to));
+                }
+
+                // Add up the union: two edges of the other district can lie
+                // along the same stretch.
+                stretches.Sort((x, y) => x.from.CompareTo(y.from));
+                double reached = 0;
+                foreach (var s in stretches)
+                {
+                    if (s.to <= reached) continue;
+                    shared += s.to - Math.Max(s.from, reached);
+                    reached = s.to;
+                }
+                if (shared >= MinSharedBorderMeters) return true;
+            }
+            return false;
+        }
+
+        // The part of `e` that lies beside `o`, as distances from the start of
+        // `e`: within tolerance of `o`'s line, and between perpendiculars
+        // through `o`'s two ends.
+        static bool TryGetSharedStretch(Edge e, Edge o, out double from, out double to)
+        {
+            from = 0;
+            to = e.Length;
+            double cos = e.DirX * o.DirX + e.DirY * o.DirY;
+            if (Math.Abs(cos) < MinSharedBorderCosine) return false;
+            double sin = e.DirY * o.DirX - e.DirX * o.DirY;
+
+            double dx = e.X - o.X, dy = e.Y - o.Y;
+            double along = dx * o.DirX + dy * o.DirY;
+            double beside = dy * o.DirX - dx * o.DirY;
+            return Clip(along, cos, 0, o.Length, ref from, ref to)
+                && Clip(beside, sin, -AdjacencyToleranceMeters, AdjacencyToleranceMeters, ref from, ref to);
+        }
+
+        // Narrows [from, to] to the t for which min <= start + rate * t <= max.
+        // False when nothing is left.
+        static bool Clip(double start, double rate, double min, double max, ref double from, ref double to)
+        {
+            if (Math.Abs(rate) < 1e-12) return start >= min && start <= max;
+            double t0 = (min - start) / rate, t1 = (max - start) / rate;
+            from = Math.Max(from, Math.Min(t0, t1));
+            to = Math.Min(to, Math.Max(t0, t1));
+            return from < to;
+        }
+
         // Subtract a shared origin from every coordinate. Pure shift —
         // preserves distances, areas, adjacency. Centroids in output prose
         // become "(123, -456)" relative to the city's middle rather than
         // whatever absolute frame Carto happens to be emitting.
         //
-        // Origin selection: prefer the mean of MapTile centroids (the actual
-        // map footprint) over district centroids. A brand-new city has no
-        // districts but does have MapTiles — without MapTile fallback the
-        // recenter would no-op and the agent would see raw projected
-        // coordinates. When neither is available we early-return; nothing to
-        // recenter against.
+        // Origin selection: the middle of the box around all MapTiles. The
+        // tiles cover the whole map, so that is the game's own (0, 0), which
+        // MapCoords relies on to turn these coordinates back into camera
+        // positions. A mean over the tiles would only get there when they are
+        // all the same size, and some maps have irregular ones. Without tiles,
+        // fall back to the mean of the district centroids. When neither is
+        // available we early-return; nothing to recenter against.
         internal static void RecenterCoordinates(List<District> districts, List<Building> buildings)
             => RecenterCoordinates(districts, buildings, new List<MapTile>(), new List<Road>());
 
         internal static void RecenterCoordinates(List<District> districts, List<Building> buildings, List<MapTile> mapTiles, List<Road> roads, List<Building> mapBuildings = null)
         {
-            double ox = 0, oy = 0;
-            int n = 0;
+            double ox, oy;
             if (mapTiles != null && mapTiles.Count > 0)
             {
-                foreach (var t in mapTiles) { ox += t.CentroidX; oy += t.CentroidY; n++; }
+                Footprint map = ComputeFootprint(mapTiles, null);
+                ox = (map.MinX + map.MaxX) / 2;
+                oy = (map.MinY + map.MaxY) / 2;
             }
             else if (districts != null && districts.Count > 0)
             {
-                foreach (var d in districts) { ox += d.CentroidX; oy += d.CentroidY; n++; }
+                ox = districts.Average(d => d.CentroidX);
+                oy = districts.Average(d => d.CentroidY);
             }
-            if (n == 0) return;
-            ox /= n;
-            oy /= n;
+            else return;
 
             foreach (var d in districts)
             {
@@ -653,26 +802,16 @@ namespace CityStoryMod.Storyteller
                 var exterior = coordsArray[0] as JArray;
                 if (exterior == null || exterior.Count < 3) continue;
 
-                // Compute centroid in the meters frame directly — buildings
-                // don't need polygon retention, just a single anchor point.
-                double sumX = 0, sumY = 0;
-                int n = 0;
-                foreach (var v in exterior)
-                {
-                    var pt = v as JArray;
-                    if (pt == null || pt.Count < 2) continue;
-                    sumX += (double)pt[0] * DegreesToMetersAtEquator;
-                    sumY += (double)pt[1] * DegreesToMetersAtEquator;
-                    n++;
-                }
-                if (n == 0) continue;
+                // Buildings don't need polygon retention, just a single anchor
+                // point in the meters frame.
+                if (!TryMeanPoint(ProjectRing(exterior), out double centroidX, out double centroidY)) continue;
 
                 var b = new Building
                 {
                     Name = name,
-                    CentroidX = sumX / n,
-                    CentroidY = sumY / n,
-                    Category = (string)feat["properties"]?["Category"],
+                    CentroidX = centroidX,
+                    CentroidY = centroidY,
+                    Category = ReadCategory(feat["properties"]),
                 };
 
                 foreach (var prop in (feat["properties"] as JObject)?.Properties() ?? Enumerable.Empty<JProperty>())
@@ -688,6 +827,31 @@ namespace CityStoryMod.Storyteller
             }
 
             return buildings;
+        }
+
+        // A ring's points in the meters frame, without the malformed ones.
+        static List<double[]> ProjectRing(JArray ring)
+        {
+            var points = new List<double[]>(ring.Count);
+            foreach (var v in ring)
+            {
+                var pt = v as JArray;
+                if (pt == null || pt.Count < 2) continue;
+                points.Add(new[]
+                {
+                    (double)pt[0] * DegreesToMetersAtEquator,
+                    (double)pt[1] * DegreesToMetersAtEquator,
+                });
+            }
+            return points;
+        }
+
+        // Carto writes "None" for a building or road that has no category flag.
+        // That is the absence of a category, so it must not be printed as one.
+        static string ReadCategory(JToken props)
+        {
+            string category = (string)props?["Category"];
+            return string.Equals(category, "None", StringComparison.OrdinalIgnoreCase) ? null : category;
         }
 
         // Map-render building parse. Unlike ParseNamedBuildings (which keeps
@@ -716,22 +880,13 @@ namespace CityStoryMod.Storyteller
                 var exterior = coordsArray[0] as JArray;
                 if (exterior == null || exterior.Count < 3) continue;
 
-                var poly = new List<double[]>(exterior.Count);
-                double sumX = 0, sumY = 0;
-                foreach (var v in exterior)
-                {
-                    var pt = v as JArray;
-                    if (pt == null || pt.Count < 2) continue;
-                    double x = (double)pt[0] * DegreesToMetersAtEquator;
-                    double y = (double)pt[1] * DegreesToMetersAtEquator;
-                    poly.Add(new[] { x, y });
-                    sumX += x; sumY += y;
-                }
+                List<double[]> poly = ProjectRing(exterior);
                 if (poly.Count < 3) continue;
+                TryMeanPoint(poly, out double centroidX, out double centroidY);
 
                 var props = feat["properties"] as JObject;
                 string name = (string)props?["Name"];
-                string category = (string)props?["Category"];
+                string category = ReadCategory(props);
                 string zoning = (string)props?["Zoning"];
                 int resident = (int?)props?["Resident"] ?? 0;
                 int employee = (int?)props?["Employee"] ?? 0;
@@ -740,8 +895,8 @@ namespace CityStoryMod.Storyteller
                 {
                     Name = name,
                     Category = category,
-                    CentroidX = sumX / poly.Count,
-                    CentroidY = sumY / poly.Count,
+                    CentroidX = centroidX,
+                    CentroidY = centroidY,
                     Polygon = poly.ToArray(),
                     MapClass = ClassifyBuildingForMap(name, category, objectType, resident, employee, zoning),
                 });
@@ -750,7 +905,10 @@ namespace CityStoryMod.Storyteller
         }
 
         // Building classification for the map render, in order of authority:
-        //   1. Service buildings off Carto's "Public, <Type>" category.
+        //   1. Service buildings off the "Public" flag in Carto's category.
+        //      It isn't always the first one: extensions and buildings under
+        //      construction or in ruins carry that status in front of it. A
+        //      zoned building ("Property") with a service flag stays zoned.
         //   2. Decoration / Extractor / Landfill off category + object type.
         //   3. Carto's Zoning attribute — authoritative for zoned buildings.
         //      Values are "Residential" / "Commercial" / "Industrial" /
@@ -768,25 +926,28 @@ namespace CityStoryMod.Storyteller
             string name, string category, string objectType, int resident, int employee,
             string zoning = null)
         {
-            string cat = category ?? string.Empty;
-            if (cat.StartsWith("Public", StringComparison.OrdinalIgnoreCase))
+            // Whole flags, not substrings: "Parking" is not "Park".
+            var flags = new HashSet<string>(
+                (category ?? string.Empty).Split(',').Select(f => f.Trim()), StringComparer.OrdinalIgnoreCase);
+            if (flags.Contains("Public") && !flags.Contains("Property"))
             {
-                if (cat.IndexOf("Fire", StringComparison.OrdinalIgnoreCase) >= 0) return BuildingClass.ServiceFire;
-                if (cat.IndexOf("Police", StringComparison.OrdinalIgnoreCase) >= 0) return BuildingClass.ServicePolice;
-                if (cat.IndexOf("Health", StringComparison.OrdinalIgnoreCase) >= 0
-                    || cat.IndexOf("Mortuary", StringComparison.OrdinalIgnoreCase) >= 0) return BuildingClass.ServiceHealth;
-                if (cat.IndexOf("Education", StringComparison.OrdinalIgnoreCase) >= 0) return BuildingClass.ServiceEducation;
-                if (cat.IndexOf("Power", StringComparison.OrdinalIgnoreCase) >= 0) return BuildingClass.ServicePower;
-                if (cat.IndexOf("Water", StringComparison.OrdinalIgnoreCase) >= 0
-                    || cat.IndexOf("Sewage", StringComparison.OrdinalIgnoreCase) >= 0) return BuildingClass.ServiceWater;
-                if (cat.IndexOf("Park", StringComparison.OrdinalIgnoreCase) >= 0) return BuildingClass.ServicePark;
-                if (cat.IndexOf("Transport", StringComparison.OrdinalIgnoreCase) >= 0) return BuildingClass.ServiceTransport;
+                if (flags.Contains("Fire")) return BuildingClass.ServiceFire;
+                if (flags.Contains("Police")) return BuildingClass.ServicePolice;
+                if (flags.Contains("Health") || flags.Contains("Mortuary")) return BuildingClass.ServiceHealth;
+                if (flags.Contains("Education")) return BuildingClass.ServiceEducation;
+                if (flags.Contains("Power")) return BuildingClass.ServicePower;
+                if (flags.Contains("Water") || flags.Contains("Sewage")) return BuildingClass.ServiceWater;
+                if (flags.Contains("Park")) return BuildingClass.ServicePark;
+                if (flags.Contains("Transportation")) return BuildingClass.ServiceTransport;
                 return BuildingClass.ServiceOther;
             }
-            if (cat.IndexOf("Decoration", StringComparison.OrdinalIgnoreCase) >= 0) return BuildingClass.Decoration;
+            if (flags.Contains("Decoration")) return BuildingClass.Decoration;
 
             // Extractor / Landfill objects are landscape-significant industry.
-            if (string.Equals(objectType, "Extractor", StringComparison.Ordinal)
+            // The extractor's own building is a "Building" with that category;
+            // the object type "Extractor" is the area around it.
+            if (flags.Contains("Extractor")
+                || string.Equals(objectType, "Extractor", StringComparison.Ordinal)
                 || string.Equals(objectType, "Landfill", StringComparison.Ordinal))
                 return BuildingClass.Industrial;
 
@@ -795,24 +956,35 @@ namespace CityStoryMod.Storyteller
             // or "None".
             if (TryClassifyZoning(zoning, out BuildingClass zoned)) return zoned;
 
-            string n = (name ?? string.Empty).ToLowerInvariant();
-            if (n.Contains("housing") || n.Contains("residential") || n.Contains("rent")
-                || n.Contains("apartment") || n.Contains("dorm")) return BuildingClass.Residential;
-            if (n.Contains("office")) return BuildingClass.Office;
-            if (n.Contains("business") || n.Contains("shop") || n.Contains("store")
-                || n.Contains("retail") || n.Contains("market") || n.Contains("commercial"))
-                return BuildingClass.Commercial;
-            if (n.Contains("industr") || n.Contains("factory") || n.Contains("warehouse")
-                || n.Contains("mill") || n.Contains("plant") || n.Contains("products")
-                || n.Contains("composite") || n.Contains("refinery") || n.Contains("mine")
-                || n.Contains("quarry") || n.Contains("farm") || n.Contains("forestry"))
-                return BuildingClass.Industrial;
+            string n = name ?? string.Empty;
+            if (ResidentialName.IsMatch(n)) return BuildingClass.Residential;
+            if (OfficeName.IsMatch(n)) return BuildingClass.Office;
+            if (CommercialName.IsMatch(n)) return BuildingClass.Commercial;
+            if (IndustrialName.IsMatch(n)) return BuildingClass.Industrial;
 
             // No use keyword in the name — fall back to the occupancy split.
             if (resident > 0) return BuildingClass.Residential;
             if (employee > 0) return BuildingClass.Commercial;
             return BuildingClass.Other;
         }
+
+        // Use keywords in building names. The long ones only ever mean the use,
+        // so they count anywhere, which also catches asset names that run words
+        // together ("AcmeIndustrial10"). The short ones turn up inside unrelated
+        // names (rent in Brentwood, mill in Miller, shop in Bishop) and count
+        // only as whole words, with their common endings and compounds.
+        static readonly Regex ResidentialName = NameRule(
+            "housing|residential|apartment", "rents?|rentals?|dorms?|dormitory|dormitories");
+        static readonly Regex OfficeName = NameRule(null, "offices?");
+        static readonly Regex CommercialName = NameRule(
+            "business|retail|commercial", "(work)?shops?|(book|drug)?stores?|(super|hyper|mini)?markets?");
+        static readonly Regex IndustrialName = NameRule(
+            "industr|warehouse|composite|refinery|quarry|forestry",
+            "factory|factories|products|(saw|steel|paper|wind)?mills?|plants?|mines?|farms?|farming|farmland");
+
+        static Regex NameRule(string anywhere, string wholeWord)
+            => new Regex((anywhere == null ? "" : anywhere + "|") + @"\b(" + wholeWord + @")\b",
+                RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
         // Maps Carto's Zoning attribute to a map-render class. Returns false
         // (so the caller falls back to the name/occupancy heuristic) when
@@ -903,8 +1075,10 @@ namespace CityStoryMod.Storyteller
             foreach (var r in segments)
             {
                 if (r?.Centerline == null) continue;
-                foreach (var v in r.Centerline)
+                int count = CountWithoutClosingPoint(r.Centerline);   // a roundabout is a closed line
+                for (int i = 0; i < count; i++)
                 {
+                    var v = r.Centerline[i];
                     if (v == null) continue;
                     sx += v[0];
                     sy += v[1];
@@ -1149,7 +1323,7 @@ namespace CityStoryMod.Storyteller
             {
                 sb.AppendLine("## Water");
                 sb.AppendLine();
-                sb.Append($"{water.WaterCells:N0} water cell(s) — {water.PercentWater.ToString("F1", ci)}% of the map. Maximum depth {water.Max} m.");
+                sb.Append($"{water.WaterCells.ToString("N0", ci)} water cell(s) — {water.PercentWater.ToString("F1", ci)}% of the map. Maximum depth {water.Max} m.");
                 if (water.CoastlineLengthM > 0)
                     sb.Append($" Shoreline ≈ {(water.CoastlineLengthM / 1000.0).ToString("F1", ci)} km (complexity {water.ShorelineRatio.ToString("F1", ci)}).");
                 sb.AppendLine(" See `processed/water.md` for detail.");
@@ -1272,25 +1446,17 @@ namespace CityStoryMod.Storyteller
 
         static void ComputeTileGeometry(MapTile t)
         {
-            double sumX = 0, sumY = 0;
             t.MinX = double.PositiveInfinity; t.MinY = double.PositiveInfinity;
             t.MaxX = double.NegativeInfinity; t.MaxY = double.NegativeInfinity;
-            int n = 0;
             foreach (var p in t.Polygon)
             {
                 if (p == null) continue;
-                sumX += p[0]; sumY += p[1];
                 if (p[0] < t.MinX) t.MinX = p[0];
                 if (p[1] < t.MinY) t.MinY = p[1];
                 if (p[0] > t.MaxX) t.MaxX = p[0];
                 if (p[1] > t.MaxY) t.MaxY = p[1];
-                n++;
             }
-            if (n > 0)
-            {
-                t.CentroidX = sumX / n;
-                t.CentroidY = sumY / n;
-            }
+            TryMeanPoint(t.Polygon, out t.CentroidX, out t.CentroidY);
             t.AreaM2 = PolygonArea(t.Polygon);
         }
 
@@ -1387,7 +1553,7 @@ namespace CityStoryMod.Storyteller
                 {
                     Name = (string)props?["Name"],
                     Object = objectType,
-                    Category = (string)props?["Category"],
+                    Category = ReadCategory(props),
                     Form = (string)props?["Form"],
                     Length = ReadDouble(props, "Length"),
                     Lane = (int)ReadDouble(props, "Lane"),
@@ -1637,10 +1803,11 @@ namespace CityStoryMod.Storyteller
 
             // Shoreline complexity. A circular lake has coast-cell-count
             // proportional to its circumference; this ratio normalizes by
-            // the circumference of a circle with the same area. Values near
+            // the circumference of a circle with the same area (2πr with
+            // r = √(area/π), so 2√(π·area)). Values near
             // 1 = round, smooth basin. Values >> 1 = convoluted / fragmented.
             double shorelineRatio = waterCells > 0
-                ? coastlineCells / Math.Sqrt(waterCells * Math.PI)
+                ? coastlineCells / (2 * Math.Sqrt(waterCells * Math.PI))
                 : 0;
 
             var summary = new RasterSummary
@@ -1678,7 +1845,7 @@ namespace CityStoryMod.Storyteller
         //   percent     — total water coverage. Drives the magnitude band.
         //   qPercent[]  — per-quadrant water %. Tells us WHERE the water sits.
         //   complexity  — shoreline ratio from Cycle 3c. ~1 = round basin;
-        //                 > 4 = fragmented coastline (rivers / islands / inlets).
+        //                 > 2 = fragmented coastline (rivers / islands / inlets).
         //
         // The previous version called any fragmented mid-water map an
         // "archipelago," which overstated for valley + coastal maps like
@@ -1702,7 +1869,7 @@ namespace CityStoryMod.Storyteller
             // and shoreline complexity. "Archipelago" requires the map to be
             // mostly water; below that threshold a fragmented shoreline
             // reads as "river system" or "scattered lakes."
-            bool fragmented = complexity > 4;
+            bool fragmented = complexity > 2;
             string shape;
             if (dominant && fragmented) shape = "archipelago or island chain";
             else if (dominant) shape = "open sea or vast single body";
@@ -1717,6 +1884,12 @@ namespace CityStoryMod.Storyteller
             // (max - min) rather than a hard threshold count: a 14-pt spread
             // is "evenly distributed"; > 15 means there's a dominant quadrant
             // worth naming.
+            //
+            // On a map with little water at most one quadrant reaches 10 %, and
+            // the point spread is small whatever the pattern. There the shares
+            // are compared with each other instead: one quadrant with more
+            // water than the other three together, two with more than a third
+            // of it each, or a driest one with at least half of the wettest.
             string[] qLabels = { "NW", "NE", "SW", "SE" };
             double maxQ = qPercent[0], minQ = qPercent[0];
             int maxIdx = 0;
@@ -1726,11 +1899,24 @@ namespace CityStoryMod.Storyteller
                 if (qPercent[i] < minQ) minQ = qPercent[i];
             }
             int significantQuadrants = qPercent.Count(p => p >= 10);
+            bool oneSide = false, twoSides, even;
+            if (significantQuadrants >= 2)
+            {
+                twoSides = significantQuadrants == 2;
+                even = maxQ - minQ < 15;
+            }
+            else
+            {
+                double sumQ = qPercent.Sum();
+                oneSide = maxQ > sumQ - maxQ;
+                twoSides = qPercent.Count(p => p > sumQ / 3) == 2;
+                even = minQ >= maxQ / 2;
+            }
 
             string location;
-            if (significantQuadrants <= 1) location = $"concentrated in the {qLabels[maxIdx]}";
-            else if (significantQuadrants == 2) location = "split between two sides";
-            else if (maxQ - minQ < 15) location = "evenly across the map";
+            if (oneSide) location = $"concentrated in the {qLabels[maxIdx]}";
+            else if (twoSides) location = "split between two sides";
+            else if (even) location = "evenly across the map";
             else location = $"weighted to the {qLabels[maxIdx]}";
 
             return $"{magnitude} — {shape}, {location}.";
@@ -1756,7 +1942,7 @@ namespace CityStoryMod.Storyteller
 
             // Compact stats line for anyone wanting numbers. No histogram —
             // it's expensive in tokens and the reading already covers it.
-            sb.AppendLine($"- Range: {s.Min} m to {s.Max} m above the map's floor");
+            sb.AppendLine($"- Range: {s.Min.ToString(ci)} m to {s.Max.ToString(ci)} m above the map's floor");
             sb.AppendLine($"- Mean: {s.Mean.ToString("F0", ci)} m, stdev: {s.StdDev.ToString("F0", ci)} m");
             return sb.ToString();
         }
@@ -1792,16 +1978,16 @@ namespace CityStoryMod.Storyteller
             }
 
             // Coastline: show where the shore lives and how convoluted it is.
-            // Shoreline ratio interpretation: ~1 = a single round basin; 2-4
-            // = irregular coast with bays / peninsulas; > 4 = archipelago or
+            // Shoreline ratio interpretation: ~1 = a single round basin; 1-2
+            // = irregular coast with bays / peninsulas; > 2 = archipelago or
             // heavily fragmented water.
             if (s.CoastlineCells > 0)
             {
                 sb.AppendLine("Coastline:");
-                sb.AppendLine($"- Cells on the water-land boundary: {s.CoastlineCells:N0}");
+                sb.AppendLine($"- Cells on the water-land boundary: {s.CoastlineCells.ToString("N0", ci)}");
                 if (s.CoastlineLengthM > 0)
                     sb.AppendLine($"- Approximate length: {(s.CoastlineLengthM / 1000.0).ToString("F1", ci)} km");
-                sb.AppendLine($"- Shoreline complexity index: {s.ShorelineRatio.ToString("F1", ci)} (~1 = round basin, > 4 = fragmented / archipelago)");
+                sb.AppendLine($"- Shoreline complexity index: {s.ShorelineRatio.ToString("F1", ci)} (~1 = round basin, > 2 = fragmented / archipelago)");
                 if (s.CoastlineQuadrantPercent != null && s.CoastlineQuadrantPercent.Length == 4)
                 {
                     string[] labels = { "NW", "NE", "SW", "SE" };
@@ -1814,7 +2000,7 @@ namespace CityStoryMod.Storyteller
 
             if (s.WaterCells > 0)
             {
-                sb.AppendLine($"- Water cells: {s.WaterCells:N0} of {s.Pixels:N0} ({s.PercentWater.ToString("F1", ci)}%)");
+                sb.AppendLine($"- Water cells: {s.WaterCells.ToString("N0", ci)} of {s.Pixels.ToString("N0", ci)} ({s.PercentWater.ToString("F1", ci)}%)");
                 sb.AppendLine($"- Max depth: {s.Max} m, mean depth (water cells): {s.Mean.ToString("F0", ci)} m");
             }
             return sb.ToString();
@@ -2251,8 +2437,11 @@ namespace CityStoryMod.Storyteller
 
             // 1. Terrain raster. Downsample elevation + depth in lockstep, one
             // solid fill per cell (no RLE needed — the raster overwrites
-            // identical neighbors at the same cost).
-            if (elevation != null)
+            // identical neighbors at the same cost). The grids always cover the
+            // whole map, so they only fit when the extent does too, which takes
+            // the map tiles. Over a box around districts or roads the terrain
+            // would be scaled down and shifted against everything else.
+            if (elevation != null && footprint != null && footprint.TileCount > 0)
             {
                 int dstW = CombinedMapTerrainResolution;
                 int dstH = CombinedMapTerrainResolution;
@@ -2310,24 +2499,22 @@ namespace CityStoryMod.Storyteller
             }
 
             // 3. District outlines. Stroke only — the terrain shows through.
+            // Blended as one layer, so corners and shared borders get the same
+            // weight as the rest of the line.
             if (districts != null && districts.Count > 0)
             {
-                var outline = new Rgba(255, 255, 255, 140);
-                foreach (var d in districts)
-                {
-                    if (d.Polygon == null) continue;
-                    StrokePolygonPx(canvas, d.Polygon, SX, SY, 1.0, outline);
-                }
+                var outlines = districts.Where(d => d.Polygon != null).Select(d => ToPx(d.Polygon, SX, SY, close: true));
+                canvas.DrawPolylines(outlines, 1.0, new Rgba(255, 255, 255, 140));
             }
 
-            // 5. Anonymous roads — quiet gray over the terrain.
-            var anonRoad = new Rgba(40, 40, 40, 178);
-            foreach (var r in roads)
-            {
-                if (r.Centerline == null || r.Centerline.Length < 2) continue;
-                if (!string.IsNullOrWhiteSpace(r.Name)) continue;
-                DrawCenterlinePx(canvas, r.Centerline, SX, SY, 1.0, anonRoad);
-            }
+            // 5. Anonymous roads — quiet gray over the terrain. One layer as
+            // well: Carto cuts a road into a segment per block, and every
+            // junction would show as a dark dot.
+            var anonRoads = roads
+                .Where(r => r.Centerline != null && r.Centerline.Length >= 2 && string.IsNullOrWhiteSpace(r.Name))
+                .ToList();
+            if (anonRoads.Count > 0)
+                canvas.DrawPolylines(anonRoads.Select(r => ToPx(r.Centerline, SX, SY)), 1.0, new Rgba(40, 40, 40, 178));
 
             // 6. Named roads. Same palette / weight rules as roads.svg.
             Rgba[] palette =
@@ -2352,7 +2539,8 @@ namespace CityStoryMod.Storyteller
                 foreach (var r in group)
                 {
                     if (r.Centerline == null || r.Centerline.Length < 2) continue;
-                    DrawCenterlinePx(canvas, r.Centerline, SX, SY, strokeWidth, color);
+                    var (px, py) = ToPx(r.Centerline, SX, SY);
+                    canvas.DrawPolyline(px, py, strokeWidth, color);
                 }
             }
 
@@ -2384,39 +2572,25 @@ namespace CityStoryMod.Storyteller
             return canvas.ToPng();
         }
 
-        // Stroke a closed polygon's edges in pixel space.
-        static void StrokePolygonPx(Raster canvas, double[][] polygon,
-            Func<double, double> sx, Func<double, double> sy, double width, Rgba color)
+        // A [n][2] world-meters line in pixel space, for the polyline calls.
+        // `close` runs it back to its first point.
+        static (IReadOnlyList<double> xs, IReadOnlyList<double> ys) ToPx(double[][] line,
+            Func<double, double> sx, Func<double, double> sy, bool close = false)
         {
-            var px = new List<double>();
-            var py = new List<double>();
-            foreach (var v in polygon)
-            {
-                if (v == null) continue;
-                px.Add(sx(v[0]));
-                py.Add(sy(v[1]));
-            }
-            if (px.Count < 2) return;
-            for (int i = 0; i < px.Count; i++)
-            {
-                int j = (i + 1) % px.Count;
-                canvas.DrawThickSegment(px[i], py[i], px[j], py[j], width, color);
-            }
-        }
-
-        // Draw a road centerline (a [n][2] world-meters polyline) in pixel space.
-        static void DrawCenterlinePx(Raster canvas, double[][] line,
-            Func<double, double> sx, Func<double, double> sy, double width, Rgba color)
-        {
-            var px = new List<double>(line.Length);
-            var py = new List<double>(line.Length);
+            var px = new List<double>(line.Length + 1);
+            var py = new List<double>(line.Length + 1);
             foreach (var v in line)
             {
                 if (v == null) continue;
                 px.Add(sx(v[0]));
                 py.Add(sy(v[1]));
             }
-            canvas.DrawPolyline(px, py, width, color);
+            if (close && px.Count >= 2)
+            {
+                px.Add(px[0]);
+                py.Add(py[0]);
+            }
+            return (px, py);
         }
 
         // Fill a closed polygon (world-meters verts) in pixel space.

@@ -92,6 +92,55 @@ namespace CityStoryMod.Tests
             }
         }
 
+        // The same layout as BuildCartoTiff in big-endian byte order. A SHORT
+        // value fills the first two bytes of its 4-byte slot.
+        static byte[] BuildBigEndianTiff(int width, int height, short[] pixels)
+        {
+            using var ms = new MemoryStream();
+            void U16(int v) { ms.WriteByte((byte)(v >> 8)); ms.WriteByte((byte)v); }
+            void U32(int v) { U16(v >> 16); U16(v); }
+            void Short(int tag, int v) { U16(tag); U16(3); U32(1); U16(v); U16(0); }
+
+            int bps = width * 2;
+            int offsetsTableStart = 8 + bps * height;
+            ms.WriteByte((byte)'M'); ms.WriteByte((byte)'M');
+            U16(42);
+            U32(offsetsTableStart + 4 * height);
+            foreach (short v in pixels) U16(v);
+            for (int i = 0; i < height; i++) U32(8 + i * bps);
+
+            U16(7);
+            Short(256, width);
+            Short(257, height);
+            Short(258, 16);
+            Short(259, 1);
+            U16(273); U16(4); U32(height); U32(offsetsTableStart);
+            Short(277, 1);
+            Short(339, 2);
+            U32(0);
+            return ms.ToArray();
+        }
+
+        [Fact]
+        public void Read_parses_a_big_endian_file()
+        {
+            short[] pixels = { -32768, -1, 0, 1, 300, 32767 };
+            string tmp = Path.GetTempFileName();
+            try
+            {
+                File.WriteAllBytes(tmp, BuildBigEndianTiff(3, 2, pixels));
+                var grid = GeoTiffReader.Read(tmp);
+                grid.Width.Should().Be(3);
+                grid.Height.Should().Be(2);
+                grid.Pixels.Should().Equal(-32768, -1, 0, 1, 300, 32767);
+                grid.NoData.Should().Be(-32768);
+            }
+            finally
+            {
+                File.Delete(tmp);
+            }
+        }
+
         [Fact]
         public void Read_sign_extends_negative_int16_pixels()
         {

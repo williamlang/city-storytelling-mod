@@ -77,12 +77,67 @@ namespace CityStoryMod.Tests
             double expectedSideM = 0.001 * DegToM;
             d.AreaM2.Should().BeApproximately(expectedSideM * expectedSideM, 1.0);
 
-            // Centroid pulled toward (0,0) slightly because the closing vertex
-            // duplicates [0,0,0]. The test pins behavior — important is that
-            // it's a number of meters, not a fraction of a degree.
-            d.CentroidX.Should().BeApproximately(expectedSideM * 0.4, expectedSideM * 0.01);
-            d.CentroidY.Should().BeApproximately(expectedSideM * 0.4, expectedSideM * 0.01);
+            // The ring repeats its first corner at the end; that repeat must
+            // not pull the centroid towards it.
+            d.CentroidX.Should().BeApproximately(expectedSideM * 0.5, 1e-6);
+            d.CentroidY.Should().BeApproximately(expectedSideM * 0.5, 1e-6);
         }
+
+        [Fact]
+        public void ParseDistricts_centroid_of_an_open_ring_uses_every_vertex()
+        {
+            var d = CartoProcessor.ParseDistricts(Collection(
+                Area("Open", "District", 0, 0, 400, 0, 400, 400, 0, 400))).Single();
+            d.CentroidX.Should().BeApproximately(200, 1e-6);
+            d.CentroidY.Should().BeApproximately(200, 1e-6);
+        }
+
+        [Fact]
+        public void Building_centroids_ignore_the_repeated_closing_vertex()
+        {
+            var named = CartoProcessor.ParseNamedBuildings(SampleBuildings).Single(b => b.Name == "Halverson Crossing High School");
+            named.CentroidX.Should().BeApproximately(0.00025 * DegToM, 1e-6);
+            named.CentroidY.Should().BeApproximately(0.00025 * DegToM, 1e-6);
+
+            var map = CartoProcessor.ParseBuildingsForMap(SampleBuildings).Single(b => b.Name == "Halverson Crossing High School");
+            map.CentroidX.Should().BeApproximately(0.00025 * DegToM, 1e-6);
+            map.CentroidY.Should().BeApproximately(0.00025 * DegToM, 1e-6);
+        }
+
+        [Fact]
+        public void RoadGroupCentroid_ignores_the_repeated_vertex_of_a_closed_line()
+        {
+            // A roundabout starts and ends on the same node.
+            var ring = new CartoProcessor.Road
+            {
+                Centerline = new[] { new[] { 0d, 0d }, new[] { 40d, 0d }, new[] { 40d, 40d }, new[] { 0d, 40d }, new[] { 0d, 0d } },
+            };
+            var (x, y, ok) = CartoProcessor.RoadGroupCentroid(new[] { ring });
+            ok.Should().BeTrue();
+            x.Should().BeApproximately(20, 1e-9);
+            y.Should().BeApproximately(20, 1e-9);
+        }
+
+        // -- Fixtures in meters --
+        //
+        // Easier to read than degrees where the distances are the point.
+
+        // A polygon feature from x, y pairs. The ring is written as given, so
+        // repeat the first pair to close it the way Carto does.
+        static string Area(string name, string objectType, params double[] xy)
+        {
+            var points = Enumerable.Range(0, xy.Length / 2).Select(i => string.Format(
+                System.Globalization.CultureInfo.InvariantCulture, "[{0:R},{1:R}]", xy[2 * i] / DegToM, xy[2 * i + 1] / DegToM));
+            return "{\"type\":\"Feature\",\"geometry\":{\"type\":\"Polygon\",\"coordinates\":[[" + string.Join(",", points)
+                + "]]},\"properties\":{\"Name\":\"" + name + "\",\"Object\":\"" + objectType + "\"}}";
+        }
+
+        // A closed axis-aligned rectangle, listed from its lower left corner.
+        static string Box(string name, string objectType, double x0, double y0, double x1, double y1)
+            => Area(name, objectType, x0, y0, x1, y0, x1, y1, x0, y1, x0, y0);
+
+        static string Collection(params string[] features)
+            => "{\"type\":\"FeatureCollection\",\"features\":[" + string.Join(",", features) + "]}";
 
         [Fact]
         public void RecenterCoordinates_shifts_centroids_to_city_origin()
@@ -116,6 +171,62 @@ namespace CityStoryMod.Tests
 
             buildings[0].CentroidX.Should().NotBe(preBuildingX);
             districts[0].Polygon[0][0].Should().NotBe(prePolygonX);
+        }
+
+        // Where Carto's projection puts the game's (0, 0), in the raw meters frame.
+        const double RawOriginX = -1.4887425 * DegToM;
+
+        // A map tile given in game meters, as Carto writes it: scaled by its
+        // projection, listed from the south-east corner.
+        static string GameTile(double x0, double z0, double x1, double z1)
+        {
+            double X(double x) => RawOriginX + x * MapCoords.XScale;
+            double Y(double z) => z * MapCoords.ZScale;
+            return Area("Map Tile", "MapTile", X(x1), Y(z0), X(x1), Y(z1), X(x0), Y(z1), X(x0), Y(z0), X(x1), Y(z0));
+        }
+
+        public static System.Collections.Generic.IEnumerable<object[]> TileLayouts()
+        {
+            // The regular grid most maps have.
+            const int n = 23;
+            const double half = 7168, side = 2 * half / n;
+            var grid = from r in Enumerable.Range(0, n)
+                       from c in Enumerable.Range(0, n)
+                       select GameTile(-half + c * side, -half + r * side, -half + (c + 1) * side, -half + (r + 1) * side);
+            yield return new object[] { Collection(grid.ToArray()) };
+
+            // Tiles of different sizes: most of them sit in the south-west, so
+            // the mean of their centers is far from the middle of the map.
+            yield return new object[] { Collection(
+                GameTile(-half, -half, -4000, -4000), GameTile(-4000, -half, 0, -4000),
+                GameTile(-half, -4000, -4000, 0), GameTile(-4000, -4000, 0, 0),
+                GameTile(-half, 0, half, half), GameTile(0, -half, half, 0)) };
+        }
+
+        [Theory]
+        [MemberData(nameof(TileLayouts))]
+        public void RecenterCoordinates_puts_the_origin_on_the_map_centre_that_MapCoords_assumes(string areaJson)
+        {
+            // A road vertex at a known spot in the game world.
+            const double gameX = 2500, gameZ = -1800;
+            var road = new CartoProcessor.Road
+            {
+                Centerline = new[] { new[] { RawOriginX + gameX * MapCoords.XScale, gameZ * MapCoords.ZScale } },
+            };
+            var tiles = CartoProcessor.ParseMapTiles(areaJson);
+            CartoProcessor.RecenterCoordinates(
+                new System.Collections.Generic.List<CartoProcessor.District>(),
+                new System.Collections.Generic.List<CartoProcessor.Building>(),
+                tiles,
+                new System.Collections.Generic.List<CartoProcessor.Road> { road });
+
+            var fp = CartoProcessor.ComputeFootprint(tiles, null);
+            fp.MinX.Should().BeApproximately(-fp.MaxX, 0.01);
+            fp.MinY.Should().BeApproximately(-fp.MaxY, 0.01);
+
+            MapCoords.RecenteredToWorld(road.Centerline[0][0], road.Centerline[0][1], out double worldX, out double worldZ);
+            worldX.Should().BeApproximately(gameX, 0.01);
+            worldZ.Should().BeApproximately(gameZ, 0.01);
         }
 
         [Fact]
@@ -184,9 +295,106 @@ namespace CityStoryMod.Tests
             var districts = CartoProcessor.ParseDistricts(twoDistrictsCornerTouching);
             CartoProcessor.ComputeAdjacency(districts);
 
-            // Only one shared vertex (10,10) → below MinSharedVerticesForAdjacency (2).
+            // They share the point (10,10) and no stretch of border.
             districts.Single(d => d.Name == "A").Borders.Should().BeEmpty();
             districts.Single(d => d.Name == "B").Borders.Should().BeEmpty();
+        }
+
+        static bool AreAdjacent(params string[] features)
+        {
+            var districts = CartoProcessor.ParseDistricts(Collection(features));
+            districts.Should().HaveCount(2);
+            CartoProcessor.ComputeAdjacency(districts);
+            districts[0].Borders.Count.Should().Be(districts[1].Borders.Count);
+            return districts[0].Borders.Count == 1;
+        }
+
+        // Each case is checked in both file orders: adjacency can't depend on
+        // which district Carto happened to write first.
+        static void ShouldBeAdjacent(bool expected, string a, string b)
+        {
+            AreAdjacent(a, b).Should().Be(expected);
+            AreAdjacent(b, a).Should().Be(expected);
+        }
+
+        [Fact]
+        public void ComputeAdjacency_rejects_a_corner_touch_on_the_closing_vertex()
+        {
+            // The shared corner is A's first vertex, so its ring holds it twice.
+            ShouldBeAdjacent(false,
+                Area("A", "District", 500, 500, 0, 500, 0, 0, 500, 0, 500, 500),
+                Box("B", "District", 500, 500, 1000, 1000));
+        }
+
+        [Fact]
+        public void ComputeAdjacency_rejects_a_corner_against_a_straight_side()
+        {
+            // B stands on A's top side with one corner, both its edges leaving at 45°.
+            ShouldBeAdjacent(false,
+                Box("A", "District", 0, 0, 1000, 500),
+                Area("B", "District", 500, 500, 800, 800, 500, 1100, 200, 800, 500, 500));
+        }
+
+        [Fact]
+        public void ComputeAdjacency_finds_a_long_straight_border_without_vertices_near_each_other()
+        {
+            // 2000 m and 600 m sides on the same line; the closest corners are 700 m apart.
+            ShouldBeAdjacent(true,
+                Box("A", "District", 0, 0, 2000, 500),
+                Box("B", "District", 700, 500, 1300, 900));
+        }
+
+        [Theory]
+        [InlineData(15, true)]    // separate sides of a street
+        [InlineData(25, false)]   // beyond the tolerance
+        public void ComputeAdjacency_allows_a_gap_up_to_the_tolerance(double gap, bool expected)
+        {
+            ShouldBeAdjacent(expected,
+                Box("A", "District", 0, 0, 500, 500),
+                Box("B", "District", 500 + gap, 0, 1000, 500));
+        }
+
+        [Theory]
+        [InlineData(30, false)]
+        [InlineData(60, true)]
+        public void ComputeAdjacency_needs_a_minimum_length_of_shared_border(double overlap, bool expected)
+        {
+            ShouldBeAdjacent(expected,
+                Box("A", "District", 0, 0, 500, 500),
+                Box("B", "District", 500, 500 - overlap, 1000, 1000));
+        }
+
+        [Fact]
+        public void ComputeAdjacency_adds_up_a_border_made_of_many_short_edges()
+        {
+            // A's upper side in steps of 12 m, up and down by 2 m. B's lower side
+            // follows it with its vertices in other places. No single edge is as
+            // long as the minimum.
+            var a = new System.Collections.Generic.List<double> { 600, 0, 0, 0 };
+            for (int x = 0; x <= 600; x += 12) { a.Add(x); a.Add(500 + (x / 12 % 2) * 2); }
+            var b = new System.Collections.Generic.List<double> { 594, 900, 6, 900 };
+            for (int x = 6; x <= 594; x += 12) { b.Add(x); b.Add(505); }
+            ShouldBeAdjacent(true, Area("A", "District", a.ToArray()), Area("B", "District", b.ToArray()));
+        }
+
+        // -- Districts with the same slug --
+
+        [Fact]
+        public void ParseDistricts_gives_districts_with_the_same_slug_their_own()
+        {
+            string west = Box("Old Town", "District", 0, 0, 100, 100);
+            string middle = Box("Old  Town!", "District", 1000, 0, 1100, 100);
+            string east = Box("Old Town", "District", 2000, 0, 2100, 100);
+            string numbered = Box("Old Town 2", "District", 3000, 0, 3100, 100);
+
+            // The numbers go by position, not by the order in the file, which
+            // Carto doesn't keep. A district really called "Old Town 2" keeps
+            // its slug.
+            foreach (var order in new[] { new[] { west, middle, east, numbered }, new[] { numbered, east, west, middle } })
+            {
+                var slugs = CartoProcessor.ParseDistricts(Collection(order)).OrderBy(d => d.CentroidX).Select(d => d.Slug);
+                slugs.Should().Equal("old-town", "old-town-3", "old-town-4", "old-town-2");
+            }
         }
 
         [Theory]
@@ -237,6 +445,88 @@ namespace CityStoryMod.Tests
             md.Should().Contain("**Riverside**");
             md.Should().Contain("to the east");
             md.Should().Contain("## Named buildings");
+        }
+
+        // -- Process, end to end in a scratch folder --
+
+        static void InCartoDir(System.Action<string> test)
+        {
+            string root = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "citystorymod-test-" + System.Guid.NewGuid().ToString("N"));
+            System.IO.Directory.CreateDirectory(System.IO.Path.Combine(root, "GeoJSON"));
+            System.IO.Directory.CreateDirectory(System.IO.Path.Combine(root, "GeoTIFF"));
+            try { test(root); }
+            finally { System.IO.Directory.Delete(root, recursive: true); }
+        }
+
+        static void WriteAreas(string root, params string[] features)
+            => System.IO.File.WriteAllText(System.IO.Path.Combine(root, "GeoJSON", "Area_Boundary.json"), Collection(features));
+
+        [Fact]
+        public void Process_writes_a_file_per_district_when_slugs_collide()
+        {
+            InCartoDir(root =>
+            {
+                WriteAreas(root,
+                    Box("Old Town", "District", 0, 0, 500, 500),
+                    Box("Old Town", "District", 500, 0, 900, 500));
+
+                var result = CartoProcessor.Process(root);
+                result.Success.Should().BeTrue(result.ErrorMessage);
+
+                string processed = System.IO.Path.Combine(root, "processed");
+                string first = System.IO.File.ReadAllText(System.IO.Path.Combine(processed, "districts", "old-town.md"));
+                string second = System.IO.File.ReadAllText(System.IO.Path.Combine(processed, "districts", "old-town-2.md"));
+                first.Should().Contain("| Slug | `old-town` |").And.Contain("| Area | 250,000 m² |")
+                    .And.Contain("- **Old Town** (`old-town-2`) — to the east");
+                second.Should().Contain("| Slug | `old-town-2` |").And.Contain("| Area | 200,000 m² |")
+                    .And.Contain("- **Old Town** (`old-town`) — to the west");
+
+                string index = System.IO.File.ReadAllText(result.IndexPath);
+                index.Should().Contain("| Old Town | `old-town` | 250,000 |");
+                index.Should().Contain("| Old Town | `old-town-2` | 200,000 |");
+            });
+        }
+
+        [Fact]
+        public void Process_deletes_raster_chunks_that_have_no_raster_any_more()
+        {
+            InCartoDir(root =>
+            {
+                WriteAreas(root, Box("Tile", "MapTile", 0, 0, 500, 500));
+                string tif(string name) => System.IO.Path.Combine(root, "GeoTIFF", name);
+                string chunk(string name) => System.IO.Path.Combine(root, "processed", name);
+                System.IO.File.WriteAllBytes(tif("Elevation.tif"), BuildDepthTiff(2, 2, new short[] { 1, 2, 3, 4 }, 10));
+                System.IO.File.WriteAllBytes(tif("Depth.tif"), BuildDepthTiff(2, 2, new short[] { 1, 2, 3, 4 }, 10));
+
+                CartoProcessor.Process(root).Success.Should().BeTrue();
+                System.IO.File.Exists(chunk("elevation.md")).Should().BeTrue();
+                System.IO.File.Exists(chunk("water.md")).Should().BeTrue();
+                System.IO.File.Exists(chunk("map.png")).Should().BeTrue();
+
+                System.IO.File.Delete(tif("Elevation.tif"));
+                System.IO.File.Delete(tif("Depth.tif"));
+                var result = CartoProcessor.Process(root);
+                result.Success.Should().BeTrue(result.ErrorMessage);
+                System.IO.File.Exists(chunk("elevation.md")).Should().BeFalse();
+                System.IO.File.Exists(chunk("water.md")).Should().BeFalse();
+                System.IO.File.Exists(chunk("map.png")).Should().BeFalse();
+                System.IO.File.ReadAllText(result.IndexPath).Should().NotContain("elevation.md").And.NotContain("water.md");
+            });
+        }
+
+        [Fact]
+        public void Process_draws_no_map_from_terrain_alone_without_map_tiles()
+        {
+            InCartoDir(root =>
+            {
+                WriteAreas(root, Box("Old Town", "District", 0, 0, 500, 500));
+                System.IO.File.WriteAllBytes(System.IO.Path.Combine(root, "GeoTIFF", "Elevation.tif"),
+                    BuildDepthTiff(2, 2, new short[] { 1, 2, 3, 4 }, 10));
+
+                CartoProcessor.Process(root).Success.Should().BeTrue();
+                System.IO.File.Exists(System.IO.Path.Combine(root, "processed", "elevation.md")).Should().BeTrue();
+                System.IO.File.Exists(System.IO.Path.Combine(root, "processed", "map.png")).Should().BeFalse();
+            });
         }
 
         // -- Building parsing + assignment --
@@ -297,6 +587,23 @@ namespace CityStoryMod.Tests
             school.CartoProperties.Should().NotContainKey("Name");
             school.CartoProperties.Should().NotContainKey("Object");
             school.CartoProperties.Should().NotContainKey("Category");
+        }
+
+        [Fact]
+        public void Category_None_is_not_printed()
+        {
+            string library = Box("Quiet Library", "Building", 10, 10, 30, 30)
+                .Replace("\"Object\"", "\"Category\":\"None\",\"Employee\":20,\"Object\"");
+            var districts = CartoProcessor.ParseDistricts(SampleTwoAdjacentDistricts);
+            var buildings = CartoProcessor.ParseNamedBuildings(Collection(library));
+            CartoProcessor.RenderIndexMarkdown(districts, buildings).Should().Contain("- **Quiet Library** in the NE");
+
+            CartoProcessor.AssignBuildingsToDistricts(buildings, districts);
+            CartoProcessor.RenderDistrictMarkdown(districts.Single(d => d.Name == "Old Halverson"))
+                .Should().Contain("- **Quiet Library** (20 employees)");
+
+            var roads = CartoProcessor.ParseRoads(SampleNetworkWithIntersection.Replace("\"Car, Large\"", "\"None\""));
+            CartoProcessor.RenderRoadsMarkdown(roads).Should().Contain("- **Bridge Boulevard** — Road, 1.50 km");
         }
 
         [Fact]
@@ -821,7 +1128,7 @@ namespace CityStoryMod.Tests
             var elevSummary = CartoProcessor.ComputeElevationSummary(elev);
             var fp = new CartoProcessor.Footprint
             {
-                HasGeometry = true,
+                HasGeometry = true, TileCount = 1,
                 MinX = 0, MaxX = 3200, MinY = 0, MaxY = 3200,
                 WidthM = 3200, HeightM = 3200,
             };
@@ -848,7 +1155,7 @@ namespace CityStoryMod.Tests
             var waterSummary = CartoProcessor.ComputeWaterSummary(depth);
             var fp = new CartoProcessor.Footprint
             {
-                HasGeometry = true,
+                HasGeometry = true, TileCount = 1,
                 MinX = -200, MaxX = 300, MinY = -200, MaxY = 300,
                 WidthM = 500, HeightM = 500,
             };
@@ -862,6 +1169,49 @@ namespace CityStoryMod.Tests
             var (w, h) = ReadPngHeader(png);
             w.Should().BeGreaterThan(0);
             h.Should().BeGreaterThan(0);
+        }
+
+        [Theory]
+        [InlineData(9, true)]
+        [InlineData(0, false)]   // the extent came from districts: the full-map grid doesn't fit it
+        public void RenderCombinedMapPng_draws_terrain_only_over_the_map_tiles(int tileCount, bool expected)
+        {
+            var roads = CartoProcessor.ParseRoads(SampleNetworkWithIntersection);
+            var elev = BuildSyntheticElevationGrid();
+            var fp = new CartoProcessor.Footprint
+            {
+                HasGeometry = true, TileCount = tileCount,
+                MinX = -200, MaxX = 300, MinY = -200, MaxY = 300,
+                WidthM = 500, HeightM = 500,
+            };
+            byte[] Render(GeoTiffReader.Grid grid) => CartoProcessor.RenderCombinedMapPng(
+                roads,
+                new System.Collections.Generic.List<CartoProcessor.District>(),
+                new System.Collections.Generic.List<CartoProcessor.Building>(),
+                fp, grid, null, null, null);
+
+            Render(elev).SequenceEqual(Render(null)).Should().Be(!expected);
+        }
+
+        [Fact]
+        public void RenderCombinedMapPng_shows_no_joints_in_translucent_lines()
+        {
+            byte[] Render(string roadsJson, params string[] districts) => CartoProcessor.RenderCombinedMapPng(
+                CartoProcessor.ParseRoads(roadsJson),
+                CartoProcessor.ParseDistricts(Collection(districts)),
+                new System.Collections.Generic.List<CartoProcessor.Building>(),
+                new CartoProcessor.Footprint { HasGeometry = true, TileCount = 1, MinX = 0, MaxX = 500, MinY = 0, MaxY = 500 },
+                null, null, null, null);
+            string Line(string points) => "{\"type\":\"Feature\",\"geometry\":{\"type\":\"LineString\",\"coordinates\":[" + points
+                + "]},\"properties\":{\"Name\":\"\",\"Object\":\"Road\"}}";
+
+            // An unnamed road cut in two at a junction looks like an uncut one.
+            Render(Collection(Line("[0.001,0.001],[0.002,0.001]"), Line("[0.002,0.001],[0.002,0.003]")))
+                .Should().Equal(Render(Collection(Line("[0.001,0.001],[0.002,0.001],[0.002,0.003]"))));
+
+            // So does an outline whose ring repeats its first corner, next to one that doesn't.
+            Render(Collection(), Area("A", "District", 100, 100, 400, 100, 400, 400, 100, 400, 100, 100))
+                .Should().Equal(Render(Collection(), Area("A", "District", 100, 100, 400, 100, 400, 400, 100, 400)));
         }
 
         [Fact]
@@ -894,6 +1244,16 @@ namespace CityStoryMod.Tests
         [InlineData("Tiny City Park", "Public, Park", "Building", 0, 0, CartoProcessor.BuildingClass.ServicePark)]
         [InlineData("Cargo Terminal", "Public, Transportation", "Building", 0, 32, CartoProcessor.BuildingClass.ServiceTransport)]
         [InlineData("Radio Mast", "Public, Communication", "Building", 0, 10, CartoProcessor.BuildingClass.ServiceOther)]
+        // "Parking" is a flag of its own, not a park.
+        [InlineData("Small Parking Lot", "Public, Parking", "Building", 0, 0, CartoProcessor.BuildingClass.ServiceOther)]
+        [InlineData("Harbor Park", "Public, Park, Parking", "Building", 0, 0, CartoProcessor.BuildingClass.ServicePark)]
+        [InlineData("Park and Ride", "Public, Parking, Transportation", "Building", 0, 2, CartoProcessor.BuildingClass.ServiceTransport)]
+        // Status flags come before "Public" and don't change what the building is.
+        [InlineData("Extra Wing", "Extension, Public, Education", "Building", 0, 0, CartoProcessor.BuildingClass.ServiceEducation)]
+        [InlineData("New Clinic", "Construction, Public, Health", "Building", 0, 0, CartoProcessor.BuildingClass.ServiceHealth)]
+        [InlineData("Burnt Station", "Destroyed, Public, Fire", "Building", 0, 0, CartoProcessor.BuildingClass.ServiceFire)]
+        // A zoned building with a service flag stays zoned.
+        [InlineData("NA Mixed Housing", "Property, Public, Police", "Building", 40, 6, CartoProcessor.BuildingClass.Residential)]
         // Decoration is its own (skipped on the map).
         [InlineData("Cairn 03", "Decoration", "Building", 0, 0, CartoProcessor.BuildingClass.Decoration)]
         // Zoned "Property" buildings infer from the name first.
@@ -907,8 +1267,21 @@ namespace CityStoryMod.Tests
         [InlineData("Hayloft Steakhouse", "Property", "Building", 0, 14, CartoProcessor.BuildingClass.Commercial)]
         [InlineData("Mystery Renamed Home", "Property", "Building", 5, 0, CartoProcessor.BuildingClass.Residential)]
         [InlineData("Brennan Antiques", "Property", "Building", 0, 0, CartoProcessor.BuildingClass.Other)]
+        // Short keywords count as whole words only.
+        [InlineData("Brentwood Grill", "Property", "Building", 0, 8, CartoProcessor.BuildingClass.Commercial)]
+        [InlineData("Miller Place", "Property", "Building", 6, 0, CartoProcessor.BuildingClass.Residential)]
+        [InlineData("Bishop Tower", "Property", "Building", 6, 0, CartoProcessor.BuildingClass.Residential)]
+        [InlineData("Newmarket Terrace", "Property", "Building", 6, 0, CartoProcessor.BuildingClass.Residential)]
+        [InlineData("Jasmine Court", "Property", "Building", 6, 0, CartoProcessor.BuildingClass.Residential)]
+        [InlineData("EU Low Rent", "Property", "Building", 0, 0, CartoProcessor.BuildingClass.Residential)]
+        [InlineData("Student Dormitory", "Property", "Building", 0, 0, CartoProcessor.BuildingClass.Residential)]
+        [InlineData("Corner Supermarket", "Property", "Building", 0, 0, CartoProcessor.BuildingClass.Commercial)]
+        [InlineData("Valley Sawmill", "Property", "Building", 0, 0, CartoProcessor.BuildingClass.Industrial)]
+        // Long ones also inside run-together asset names.
+        [InlineData("AcmeIndustrial10", "Property", "Building", 0, 0, CartoProcessor.BuildingClass.Industrial)]
         // Extractor objects are landscape-significant industry.
         [InlineData("Oil Field", "Property", "Extractor", 0, 20, CartoProcessor.BuildingClass.Industrial)]
+        [InlineData("Oil Rig 02", "Extractor", "Building", 0, 0, CartoProcessor.BuildingClass.Industrial)]
         public void ClassifyBuildingForMap_classifies(
             string name, string category, string objectType, int resident, int employee,
             CartoProcessor.BuildingClass expected)
@@ -1147,10 +1520,10 @@ namespace CityStoryMod.Tests
         [Fact]
         public void ClassifyWater_archipelago_requires_dominant_water_and_fragmentation()
         {
-            // Comptche (Archipelago map): 60% water, complexity 11.4, quadrants
+            // Comptche (Archipelago map): 60% water, complexity 5.7, quadrants
             // 55-69%. All three signals say "archipelago." Uniform distribution
             // (max-min = 14) reads as evenly across the map.
-            string r = CartoProcessor.ClassifyWater(60, new[] { 61d, 55d, 69d, 56d }, 11.4);
+            string r = CartoProcessor.ClassifyWater(60, new[] { 61d, 55d, 69d, 56d }, 5.7);
             r.Should().Contain("Water-dominated");
             r.Should().Contain("archipelago");
             r.Should().Contain("evenly across the map");
@@ -1159,11 +1532,11 @@ namespace CityStoryMod.Tests
         [Fact]
         public void ClassifyWater_river_system_when_heavy_water_fragmented_but_uneven()
         {
-            // Mayworth (Verdant Vale map): 31% water, complexity 11.2, quadrants
+            // Mayworth (Verdant Vale map): 31% water, complexity 5.6, quadrants
             // 24/21/35/46. Fragmented shoreline but only mid-coverage water —
             // a river network with a southern coast, NOT an archipelago. SE
             // is the dominant quadrant (46%); spread 25 > 15 triggers weighting.
-            string r = CartoProcessor.ClassifyWater(31, new[] { 24d, 21d, 35d, 46d }, 11.2);
+            string r = CartoProcessor.ClassifyWater(31, new[] { 24d, 21d, 35d, 46d }, 5.6);
             r.Should().Contain("Heavy water");
             r.Should().Contain("river system threaded with lakes");
             r.Should().NotContain("archipelago");
@@ -1173,10 +1546,10 @@ namespace CityStoryMod.Tests
         [Fact]
         public void ClassifyWater_major_lake_when_heavy_water_low_complexity()
         {
-            // Heavy water (30%) but a smooth-edge shoreline (complexity 1.5)
+            // Heavy water (30%) but a smooth-edge shoreline (complexity 1.2)
             // is a single large body, not a river network. Distributed across
             // 4 quadrants and uniform → "evenly across the map."
-            string r = CartoProcessor.ClassifyWater(30, new[] { 28d, 30d, 32d, 30d }, 1.5);
+            string r = CartoProcessor.ClassifyWater(30, new[] { 28d, 30d, 32d, 30d }, 1.2);
             r.Should().Contain("Heavy water");
             r.Should().Contain("major lake or coastline");
             r.Should().NotContain("river system");
@@ -1186,7 +1559,7 @@ namespace CityStoryMod.Tests
         public void ClassifyWater_concentrated_coast_when_water_in_one_quadrant()
         {
             // 30% water all in the SE quadrant (a corner coast), low complexity.
-            string r = CartoProcessor.ClassifyWater(30, new[] { 0d, 0d, 0d, 60d }, 2.0);
+            string r = CartoProcessor.ClassifyWater(30, new[] { 0d, 0d, 0d, 60d }, 1.0);
             r.Should().Contain("Heavy water");
             r.Should().Contain("major lake or coastline");
             r.Should().Contain("concentrated in the SE");
@@ -1196,10 +1569,34 @@ namespace CityStoryMod.Tests
         public void ClassifyWater_open_sea_when_water_dominant_but_smooth()
         {
             // 70% water, low complexity — a sea / ocean rather than islands.
-            string r = CartoProcessor.ClassifyWater(70, new[] { 68d, 72d, 70d, 70d }, 1.5);
+            string r = CartoProcessor.ClassifyWater(70, new[] { 68d, 72d, 70d, 70d }, 1.2);
             r.Should().Contain("Water-dominated");
             r.Should().Contain("open sea or vast single body");
             r.Should().NotContain("archipelago");
+        }
+
+        [Theory]
+        [InlineData(2.0, "Heavy water — major lake or coastline, evenly across the map.")]
+        [InlineData(2.1, "Heavy water — river system threaded with lakes, evenly across the map.")]
+        public void ClassifyWater_counts_as_fragmented_above_twice_a_round_basin(double complexity, string expected)
+        {
+            CartoProcessor.ClassifyWater(30, new[] { 28d, 30d, 32d, 30d }, complexity).Should().Be(expected);
+        }
+
+        [Theory]
+        // Low coverage: the quadrants are compared with each other.
+        [InlineData(4, 4, 4, 4, "evenly across the map")]
+        [InlineData(6, 5, 4, 5, "evenly across the map")]
+        [InlineData(1, 9, 2, 1, "concentrated in the NE")]
+        [InlineData(8, 7, 1, 0, "split between two sides")]
+        [InlineData(0, 7, 5, 4, "weighted to the NE")]
+        // One quadrant just over 10 % doesn't stand out from three just under.
+        [InlineData(9, 11, 9, 9, "evenly across the map")]
+        [InlineData(3, 7, 26, 3, "concentrated in the SW")]
+        public void ClassifyWater_names_a_quadrant_only_when_one_stands_out(double nw, double ne, double sw, double se, string expected)
+        {
+            double percent = (nw + ne + sw + se) / 4;
+            CartoProcessor.ClassifyWater(percent, new[] { nw, ne, sw, se }, 1).Should().EndWith(", " + expected + ".");
         }
 
         [Theory]
@@ -1336,9 +1733,8 @@ namespace CityStoryMod.Tests
         public void TryProcessWater_shoreline_ratio_near_1_for_compact_basin()
         {
             // 10×10 grid with a 6×6 block of water in the middle, no land
-            // touching the map edge — a near-round basin. Shoreline ratio
-            // should be in the "compact basin" range (~ 1.3 for a square,
-            // higher than 1.0 because square is less efficient than circle).
+            // touching the map edge — a compact basin, so the ratio should be
+            // close to 1.
             const short L = -32768;
             short[] pixels = new short[100];
             for (int r = 0; r < 10; r++)
@@ -1355,13 +1751,77 @@ namespace CityStoryMod.Tests
                 summary.WaterCells.Should().Be(36);
                 // Perimeter of a 6×6 inner block = 20 cells (4 corners + 16 edges).
                 summary.CoastlineCells.Should().Be(20);
-                // Ratio ≈ 20 / sqrt(36π) ≈ 20 / 10.63 ≈ 1.88. Round basin band.
-                summary.ShorelineRatio.Should().BeInRange(1.5, 2.5);
+                // Ratio = 20 / (2 · sqrt(36π)) ≈ 20 / 21.27 ≈ 0.94.
+                summary.ShorelineRatio.Should().BeApproximately(0.94, 0.01);
             }
             finally
             {
                 System.IO.Directory.Delete(root, recursive: true);
             }
+        }
+
+        [Fact]
+        public void Shoreline_index_of_a_round_lake_is_about_1()
+        {
+            const int n = 200;
+            var grid = new GeoTiffReader.Grid { Width = n, Height = n, NoData = -32768, Pixels = new int[n * n], ScaleX = 7, ScaleY = 7 };
+            for (int i = 0; i < grid.Pixels.Length; i++)
+            {
+                double dx = i % n + 0.5 - n / 2, dy = i / n + 0.5 - n / 2;
+                grid.Pixels[i] = dx * dx + dy * dy <= 80 * 80 ? 5 : -32768;
+            }
+            var summary = CartoProcessor.ComputeWaterSummary(grid);
+            summary.ShorelineRatio.Should().BeInRange(0.85, 1.05);
+
+            string md = CartoProcessor.RenderWaterMarkdown(summary);
+            md.Should().Contain("(~1 = round basin, > 2 = fragmented / archipelago)");
+        }
+
+        [Fact]
+        public void Numbers_do_not_follow_the_system_culture()
+        {
+            var water = new CartoProcessor.RasterSummary
+            {
+                Width = 2048, Height = 2048, Pixels = 4194304, Max = 1234, Mean = 1234.5,
+                WaterCells = 1234567, PercentWater = 29.4, WaterQuadrantPercent = new[] { 28.5, 30.5, 32.5, 26.5 },
+                CoastlineCells = 12345, CoastlineLengthM = 86415, CoastlineQuadrantPercent = new[] { 25.5, 24.5, 26.5, 23.5 },
+                ShorelineRatio = 3.1, HighQuadrant = "NE", Reading = "Heavy water.",
+            };
+            var elevation = new CartoProcessor.RasterSummary { Width = 4096, Height = 4096, Min = -5, Max = 1234, Mean = 1234.5, StdDev = 99.5, Reading = "Hilly." };
+            var districts = CartoProcessor.ParseDistricts(SampleAreaWithMapTiles);
+            var tiles = CartoProcessor.ParseMapTiles(SampleAreaWithMapTiles);
+            var buildings = CartoProcessor.ParseNamedBuildings(SampleBuildings);
+            var roads = CartoProcessor.ParseRoads(SampleNetworkWithIntersection);
+            CartoProcessor.RecenterCoordinates(districts, buildings, tiles, roads);
+            CartoProcessor.AssignBuildingsToDistricts(buildings, districts);
+            var fp = CartoProcessor.ComputeFootprint(tiles, districts);
+
+            string RenderAll(System.Globalization.CultureInfo culture)
+            {
+                var saved = System.Threading.Thread.CurrentThread.CurrentCulture;
+                System.Threading.Thread.CurrentThread.CurrentCulture = culture;
+                try
+                {
+                    string all = CartoProcessor.RenderWaterMarkdown(water)
+                        + CartoProcessor.RenderElevationMarkdown(elevation)
+                        + CartoProcessor.RenderIndexMarkdown(districts, buildings, roads, fp, elevation, water)
+                        + CartoProcessor.RenderDistrictMarkdown(districts[0])
+                        + CartoProcessor.RenderRoadsMarkdown(roads)
+                        + CartoProcessor.RenderRoadsSvg(roads, districts, fp);
+                    return System.Text.RegularExpressions.Regex.Replace(all, "at 20[^ ]* from", "");
+                }
+                finally { System.Threading.Thread.CurrentThread.CurrentCulture = saved; }
+            }
+
+            // Separators and signs that no invariant output contains.
+            var odd = (System.Globalization.CultureInfo)System.Globalization.CultureInfo.InvariantCulture.Clone();
+            odd.NumberFormat.NumberGroupSeparator = "_";
+            odd.NumberFormat.NumberDecimalSeparator = "~";
+            odd.NumberFormat.NegativeSign = "!";
+
+            string invariant = RenderAll(System.Globalization.CultureInfo.InvariantCulture);
+            RenderAll(odd).Should().Be(invariant);
+            invariant.Should().Contain("1,234,567 water cell(s)").And.Contain("1,234,567 of 4,194,304").And.Contain("boundary: 12,345");
         }
 
         [Fact]
