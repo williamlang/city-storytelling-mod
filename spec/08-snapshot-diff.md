@@ -177,7 +177,7 @@ The file name decides because copying or syncing a file changes its write time. 
 
 1. Clamp `year` to 1–9999.
 2. Clamp `normalizedDate` to 0–0.999999 (`float`).
-3. Wrap `normalizedTime` into the day by subtracting its floor, then clamp to 0–1.
+3. Wrap `normalizedTime` into the day by subtracting its floor, then clamp to 0–0.999999 (`float`). A tiny negative time wraps to a value that rounds to exactly 1, which would be the next day.
 4. `dayOfYear = (int)(normalizedDate * daysInYear)`, with 366 days in a leap year and 365 otherwise.
 5. Return January 1 of `year`, plus `dayOfYear` days, plus `24.0 * normalizedTime` hours.
 
@@ -191,21 +191,27 @@ Why not `TimeSystem.GetCurrentDateTime()`: a game year is 12 days, and that meth
 
 **`CitizenEducation`**: 1 → `poorly_educated`; 2 → `educated`; 3 → `well_educated`; 4 → `highly_educated`; anything else → `uneducated`.
 
-**`CivicCategoryFromPrefabName`**: lower-case the name (invariant; null counts as empty) and return the first row with a matching substring. Row order matters.
+**`CivicCategoryFromPrefabName`**: split the name into words and return the first row with a matching keyword. Row order matters. Null counts as empty.
 
-| Order | Substrings | Category |
+| Order | Keywords | Category |
 |---|---|---|
-| 1 | `transformer`, `power`, `substation`, `solar`, `windturbine`, `battery` | `power` |
-| 2 | `water`, `sewage`, `pumping` | `water` |
-| 3 | `cemetery`, `crematorium`, `mortuary`, `deathcare` | `deathcare` |
-| 4 | `transit`, `transport`, `bus`, `train`, `subway`, `metro`, `depot`, `airport`, `harbor`, `port` | `transit` |
-| 5 | `admin`, `cityhall`, `townhall` | `administration` |
+| 1 | `transformer`, `power`, `hydropower`, `substation`, `solar`, `windturbine`, `battery`, `batteries` | `power` |
+| 2 | `water`, `wastewater`, `groundwater`, `stormwater`, `sewage`, `pumping` | `water` |
+| 3 | `cemetery`, `cemeteries`, `crematorium`, `mortuary`, `deathcare` | `deathcare` |
+| 4 | `transit`, `transport`, `transportation`, `bus`, `train`, `subway`, `metro`, `depot`, `airport`, `heliport`, `seaport`, `spaceport`, `harbor`, `port` | `transit` |
+| 5 | `admin`, `administration`, `administrative`, `cityhall`, `townhall` | `administration` |
 | 6 | `welfare`, `shelter` | `welfare` |
-| 7 | `telecom`, `cell`, `internet` | `telecom` |
+| 7 | `telecom`, `telecommunication`, `cell`, `cellular`, `internet` | `telecom` |
 | 8 | `prison`, `jail` | `prison` |
-| 9 | `post` | `postal` |
+| 9 | `post`, `postal` | `postal` |
 | 10 | `landmark`, `signature` | `landmark` |
 | – | none | `other` |
+
+- **Words.** A word ends at any character that isn't a letter, before a capital that follows a small letter (`Bus·Depot`), and before the last capital of a run that leads into a small letter (`US·Bus·Depot`). Compare in lower case (invariant).
+- **Matching.** A keyword matches a word, or two neighbouring words joined, because asset authors split compounds differently (`CityHall` and `Cityhall`, `WasteWater` and `Wastewater`).
+- **Endings.** The word may go on after the keyword only with one of `s`, `es`, `station`, `depot`, `stop`, `terminal`, `yard`, `line`, `plant`, `farm`, `tower`, `office`. That covers plurals and compounds written without capitals (`busstation01`).
+
+Plain substrings would find `port` in `Sports` and `Support`, `bus` in `Business` and `Bush`, `train` in `Training`, `cell` in `Cellar` and `post` in `Poster`.
 
 ## Acceptance
 
@@ -264,6 +270,7 @@ Defaults for these cases: `Present` true, stage `campaign`, year 2026, month 11,
 | 2026, -0.3, 0 | 2026-01-01 |
 | 2026, 0, 0.5 and 0.25 | 12:00 and 06:00 on 2026-01-01 |
 | 2026, 0, 1.25 | 2026-01-01 06:00 |
+| 2026, 0, -1e-9 and 0.99999994 | some time on 2026-01-01 |
 | year 0, -50, 20000 | year 1, 1, 9999 |
 
 ### Labels
@@ -282,6 +289,12 @@ Defaults for these cases: `Present` true, stage `campaign`, year 2026, month 11,
 | `BusDepot01` | transit | `RadioMast01` | other |
 | `InternationalAirport01` | transit | empty string, null | other |
 | `CityHall01` | administration | `HydroPowerWaterDam01` | power |
+| `ServiceBuildingHeliport` | transit | `HighSchool01 Sports Field` | other |
+| `BridgesAndPorts` | transit | `Pier01PillarSupport01` | other |
+| `USBusDepot`, `BUSStation`, `busstation01` | transit | `BusinessCenter01`, `FlowerBushCity01` | other |
+| `WasteWaterTreatmentPlant` | water | `FireStation01 Training Facilities` | other |
+| `Cityhall` | administration | `WineCellar01` | other |
+| `PoliceHeadquarters01 Extra Jails` | prison | `ParkSignpost01`, `PosterLarge01` | other |
 
 ### Retention
 
@@ -300,5 +313,3 @@ With now = 2026-06-15 12:00 UTC and a 7-day window unless stated:
 
 - **An election can be reported twice, the second time wrongly.** A winner appearing reports the election. If the schedule then moves to the next cycle, the year increases and `election_concluded` fires again, with the next election's date and possibly the old winner. The acceptance test covers the second path on its own.
 - **A lost write loses a diff.** `Advance` runs before the file is written. If the write fails, the next diff names a `since_snapshot_id` that doesn't exist, and the changes before it are never reported.
-- **Prefab substrings match too much.** `port` matches "Sports" and "Support", `bus` matches "Business", `train` matches "Training", `cell` matches "Cellar"; the first three end up as `transit`.
-- **`ToDate` can round into the next day.** A tiny negative `normalizedTime` wraps to exactly 1.0. The game doesn't produce negative values.

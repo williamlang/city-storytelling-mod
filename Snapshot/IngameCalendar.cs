@@ -25,8 +25,10 @@ namespace CityStoryMod.Snapshot
             year = Math.Min(Math.Max(year, 1), 9999);
             float toy = Math.Min(Math.Max(normalizedDate, 0f), 0.999999f);
             // Wrap into [0, 1): a time of 1.25 is a quarter of the way through the day.
+            // The upper bound matters: a tiny negative time wraps to a float that
+            // rounds to exactly 1, which would be midnight of the next day.
             float tod = normalizedTime - (float)Math.Floor(normalizedTime);
-            tod = Math.Min(Math.Max(tod, 0f), 1f);
+            tod = Math.Min(Math.Max(tod, 0f), 0.999999f);
 
             int daysInYear = DateTime.IsLeapYear(year) ? 366 : 365;
             int dayOfYear = (int)(toy * daysInYear);   // 0-based offset from Jan 1

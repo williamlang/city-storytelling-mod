@@ -57,6 +57,15 @@ namespace CityStoryMod.Tests
         }
 
         [Theory]
+        [InlineData(-1e-9f)]
+        [InlineData(0.99999994f)]
+        public void a_time_just_short_of_midnight_stays_on_its_day(float normalizedTime)
+        {
+            // -1e-9 wraps to 0.999999999, which a float rounds to exactly 1.
+            IngameCalendar.ToDate(2026, 0f, normalizedTime).Date.Should().Be(new DateTime(2026, 1, 1));
+        }
+
+        [Theory]
         [InlineData(0, 1)]
         [InlineData(-50, 1)]
         [InlineData(20000, 9999)]
@@ -112,6 +121,61 @@ namespace CityStoryMod.Tests
         public void civic_category_from_prefab_name(string prefabName, string expected)
         {
             SnapshotLabels.CivicCategoryFromPrefabName(prefabName).Should().Be(expected);
+        }
+
+        // Asset names from the game and its content packs, plus the ways custom
+        // assets write the same words.
+        [Theory]
+        [InlineData("WindTurbine01", "power")]
+        [InlineData("Hydroelectric_Power_Plant_01 Dam", "power")]
+        [InlineData("EmergencyBatteryStation01", "power")]
+        [InlineData("ElectricalSubstation01", "power")]
+        [InlineData("powerplant_02", "power")]
+        [InlineData("SpareBatteries", "power")]
+        [InlineData("WastewaterTreatmentPlant01", "water")]
+        [InlineData("WasteWaterTreatmentPlant", "water")]
+        [InlineData("GroundwaterPumpingStation01", "water")]
+        [InlineData("USNE_WaterTower01", "water")]
+        [InlineData("Cemetery02", "deathcare")]
+        [InlineData("ServiceBuildingHeliport", "transit")]
+        [InlineData("CargoTrainTerminal01", "transit")]
+        [InlineData("CCP5_TrainStation", "transit")]
+        [InlineData("Pack7-SubwayStation01", "transit")]
+        [InlineData("CargoHarbor01", "transit")]
+        [InlineData("TaxiDepot01", "transit")]
+        [InlineData("BridgesAndPorts", "transit")]
+        [InlineData("TransportationHub", "transit")]
+        [InlineData("USBusDepot", "transit")]
+        [InlineData("BUSStation", "transit")]
+        [InlineData("busstation01", "transit")]
+        [InlineData("RS_CityHall01", "administration")]
+        [InlineData("Cityhall", "administration")]
+        [InlineData("AdministrationBuilding01", "administration")]
+        [InlineData("LargeEmergencyShelter01", "welfare")]
+        [InlineData("RS_TelecomBuilding01", "telecom")]
+        [InlineData("CellTower01", "telecom")]
+        [InlineData("PoliceHeadquarters01 Extra Jails", "prison")]
+        [InlineData("PostSortingFacility01", "postal")]
+        [InlineData("Pack10-PostOffice01", "postal")]
+        public void civic_category_recognises_real_names(string prefabName, string expected)
+        {
+            SnapshotLabels.CivicCategoryFromPrefabName(prefabName).Should().Be(expected);
+        }
+
+        [Theory]
+        [InlineData("HighSchool01 Sports Field")]
+        [InlineData("Pier01PillarSupport01")]
+        [InlineData("Carport01")]
+        [InlineData("BusinessCenter01")]
+        [InlineData("FlowerBushCity01")]
+        [InlineData("FireStation01 Training Facilities")]
+        [InlineData("WineCellar01")]
+        [InlineData("ParkSignpost01")]
+        [InlineData("PosterLarge01")]
+        [InlineData("Tiled Transition")]
+        public void civic_category_ignores_keywords_inside_other_words(string prefabName)
+        {
+            SnapshotLabels.CivicCategoryFromPrefabName(prefabName).Should().Be("other");
         }
 
         [Fact]
