@@ -44,19 +44,19 @@ export const CAST = ["tight", "balanced", "sprawling"];
 // exists. Elections (#43), InfoLoom (#31), and Custom Chirps (#19) are all
 // wired now, so they're handled as real, default-on toggles gated on their
 // availability bindings (see WIRED_*). Nothing is left planned-but-unwired.
+const PLANNED_INTEGRATIONS: { id: string; label: string; issue: string }[] = [];
+
 // How long after submitting, and after the run ends, before the wizard says
 // founding didn't happen.
 export const RUN_START_TIMEOUT_MS = 5000;
 export const RUN_ENDED_GRACE_MS = 1000;
 
-const PLANNED_INTEGRATIONS: { id: string; label: string; issue: string }[] = [];
+// Opts a block with inline children into Cohtml inline layout.
+const cohinline = { cohinline: "" } as Record<string, string>;
 
 // A row of mutually-exclusive pill buttons standing in for a radio group.
 // Native <input type=radio> styling is unreliable in Coherent, so we paint
 // our own selectable pills.
-// Opts a block with inline children into Cohtml inline layout.
-const cohinline = { cohinline: "" } as Record<string, string>;
-
 export function PillRow(props: {
   value: string;
   options: { id: string; label: string }[];

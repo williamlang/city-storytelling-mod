@@ -1296,10 +1296,6 @@
   &:hover { color: #ff8c8c; }
 }
 
-// flex-basis:auto (NOT 0) + min-height:0 so the body sizes to its content
-// up to the modal's max-height, then scrolls. flex-basis:0 here collapsed
-// the body to zero height (no definite container height to grow into) — the
-// "tiny window" bug.
 // Holds a wizard body and its scroll indicator; sizes the same way the body
 // does.
 .wizBodyWrap {
@@ -1313,6 +1309,10 @@
   min-height: 0;
 }
 
+// flex-basis:auto (NOT 0) + min-height:0 so the body sizes to its content
+// up to the modal's max-height, then scrolls. flex-basis:0 here collapsed
+// the body to zero height (no definite container height to grow into) — the
+// "tiny window" bug.
 .wizBody {
   flex-grow: 0;
   flex-shrink: 1;

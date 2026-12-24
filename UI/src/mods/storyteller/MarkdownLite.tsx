@@ -189,9 +189,11 @@ function renderInline(
   //  10: full code   11: code text
   //
   // An underscore only marks italics at the edge of a word, so names like
-  // one_two_three stay as written.
+  // one_two_three stay as written. The letters are ranges rather than \p{L}:
+  // the game's V8 may be built without the tables \p needs, and a pattern it
+  // rejects would stop the whole bundle loading.
   const pattern =
-    /(\[([^\]]+)\]\(([^)]+)\))|(\*\*([^*]+)\*\*)|(\*([^*]+)\*)|((?<![\p{L}\p{N}_])_([^_]+)_(?![\p{L}\p{N}_]))|(`([^`]+)`)/gu;
+    /(\[([^\]]+)\]\(([^)]+)\))|(\*\*([^*]+)\*\*)|(\*([^*]+)\*)|((?<![\w\u00c0-\u1fff])_([^_]+)_(?![\w\u00c0-\u1fff]))|(`([^`]+)`)/g;
   const out: React.ReactNode[] = [];
   let lastIndex = 0;
   let match: RegExpExecArray | null;
