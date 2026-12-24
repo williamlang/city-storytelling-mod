@@ -44,6 +44,8 @@ namespace CityStoryMod.Systems
         ValueBinding<string> _availableCommandsBinding;
         ValueBinding<string> _canonTreeBinding;
         ValueBinding<bool> _cartoExportingBinding;
+        ValueBinding<string> _cartoResultBinding;
+        ValueBinding<string> _runNameBinding;
         ValueBinding<bool> _cartoAvailableBinding;
         // True when the current LLM provider isn't configured enough to run
         // (no API key for a hosted provider, or no model id). Drives the
@@ -129,6 +131,8 @@ namespace CityStoryMod.Systems
         bool _pendingRunStart;
         bool _pendingRunFinish;
         RunResult _pendingFinishResult;
+        string _pendingRunName = "";
+        int _cartoResultSeq;
 
         public override GameMode gameMode => GameMode.Game | GameMode.Editor | GameMode.MainMenu;
 
@@ -143,6 +147,10 @@ namespace CityStoryMod.Systems
             _availableCommandsBinding = new ValueBinding<string>(Group, "availableCommands", "[]");
             _canonTreeBinding = new ValueBinding<string>(Group, "canonTree", "{}");
             _cartoExportingBinding = new ValueBinding<bool>(Group, "cartoExporting", false);
+            _cartoResultBinding = new ValueBinding<string>(Group, "cartoResult", "");
+            // Name of the run in flight ("" when idle), so the UI can tell the
+            // founding run apart from a chat prompt or an autonomous event.
+            _runNameBinding = new ValueBinding<string>(Group, "runName", "");
             _cartoAvailableBinding = new ValueBinding<bool>(Group, "cartoAvailable", false);
             _setupNeededBinding = new ValueBinding<bool>(Group, "setupNeeded", ComputeSetupNeeded());
             // Initial value reflects the persisted ModSetting. PromptUISystem
@@ -183,6 +191,8 @@ namespace CityStoryMod.Systems
             AddBinding(_availableCommandsBinding);
             AddBinding(_canonTreeBinding);
             AddBinding(_cartoExportingBinding);
+            AddBinding(_cartoResultBinding);
+            AddBinding(_runNameBinding);
             AddBinding(_cartoAvailableBinding);
             AddBinding(_setupNeededBinding);
             AddBinding(_activeEventsEnabledBinding);
@@ -227,6 +237,7 @@ namespace CityStoryMod.Systems
         void OnRunStarted(string runName)
         {
             _liveUsage = default;
+            _pendingRunName = runName ?? "";
             _pendingRunStart = true;
         }
 
@@ -618,6 +629,7 @@ namespace CityStoryMod.Systems
             if (_pendingRunStart)
             {
                 _pendingRunStart = false;
+                _runNameBinding.Update(_pendingRunName);
                 _isRunningBinding.Update(true);
                 _lastErrorBinding.Update("");
                 _tokenSummaryBinding.Update("");
@@ -633,6 +645,7 @@ namespace CityStoryMod.Systems
             {
                 _pendingRunFinish = false;
                 _isRunningBinding.Update(false);
+                _runNameBinding.Update("");
                 if (_pendingFinishResult.TotalUsage.InputTokens + _pendingFinishResult.TotalUsage.OutputTokens > 0)
                 {
                     _liveUsage = _pendingFinishResult.TotalUsage;
@@ -1297,6 +1310,19 @@ namespace CityStoryMod.Systems
         public void SetCartoExporting(bool exporting)
         {
             _cartoExportingBinding?.Update(exporting);
+        }
+
+        // Called once for every map refresh that was asked for, when it is
+        // over: after a queued export returns, and right away when a request
+        // the player made can't be queued at all. `cartoResult` becomes
+        // "ok:<n>" or "failed:<n>" with a counter, so the UI sees a change even
+        // when the outcome is the same as last time. Carto blocks the main
+        // thread, so `cartoExporting` alone may never be seen as true.
+        public void CartoExportFinished(bool success)
+        {
+            _cartoExportingBinding?.Update(false);
+            _cartoResultSeq++;
+            _cartoResultBinding?.Update($"{(success ? "ok" : "failed")}:{_cartoResultSeq}");
         }
     }
 

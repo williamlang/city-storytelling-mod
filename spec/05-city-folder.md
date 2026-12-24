@@ -1,8 +1,8 @@
 # 05 — City folder
 
-Covers `TextUtils.cs`, `PathUtils.cs`, `TemplateScaffolder.cs`, `CityRename.cs`, `SessionStub.cs` (repo root, namespace `CityStoryMod`) and `Storyteller/CityPointers.cs` (namespace `CityStoryMod.Storyteller`).
+Covers `TextUtils.cs`, `PathUtils.cs`, `TemplateScaffolder.cs`, `CityRename.cs`, `SessionStub.cs` (repo root, namespace `CityStoryMod`), `Storyteller/CityPointers.cs` and `Storyteller/OpenEvents.cs` (namespace `CityStoryMod.Storyteller`).
 
-All six are plain C# with no game references. The test project links them ([02](02-build-and-packaging.md#test-project)), so they must stay that way: only the .NET Framework and, for `TemplateScaffolder` and `CityPointers`, Newtonsoft.Json. Where one of them needs to log, the caller passes an `Action<string>`.
+All seven are plain C# with no game references. The test project links them ([02](02-build-and-packaging.md#test-project)), so they must stay that way: only the .NET Framework and, for `TemplateScaffolder` and `CityPointers`, Newtonsoft.Json. Where one of them needs to log, the caller passes an `Action<string>`.
 
 Used by [04](04-export-system.md), [11](11-carto-processor.md) (`Slugify`), [14](14-llm-providers.md) (`FindExecutable`) and [16](16-panel-bridge.md) (`GetFrontmatterField`).
 
@@ -43,12 +43,17 @@ Turns a city or district name into a folder-safe name.
 
 ### `GetFrontmatterField`
 
-Reads one `key: value` from a markdown file's leading YAML block. It is a line scan, not a YAML parser: no nesting, lists, multi-line values or unquoting.
+Reads one `key: value` from a markdown file's leading YAML block. It is a line scan, not a YAML parser: no nesting, lists or multi-line values.
 
 1. Return null if `content` is null or `key` is null or empty.
-2. Find the first `---` in the content and the next `---` after it. If either is missing, return null. The block is the text between them.
-3. Split the block on `\n`. For each line, drop leading whitespace. The first line starting with `<key>:` (ordinal, case-sensitive) decides the result: the rest of the line, trimmed, or null if that is empty. Trimming also removes the `\r` of Windows line endings.
+2. Drop a leading byte order mark and split on `\n`. The first line that isn't blank must be a fence, a line that is exactly `---` after dropping trailing whitespace. Otherwise return null. The block runs to the next fence; without one, return null.
+3. Within the block, a line matches when it starts with `<key>:` (ordinal, case-sensitive) after dropping leading whitespace. The first unindented match decides the result; without one, the first indented match does. An indented key may belong to a nested list, so it must not shadow a top-level one. The result is the rest of the line, trimmed, then unwrapped as below, or null if that leaves nothing. Trimming also removes the `\r` of Windows line endings.
 4. No such line: null.
+
+Unwrapping a value:
+
+- If it starts with `"` or `'`, and only whitespace or a comment follows the matching closing quote, the value is what is between them, trimmed. In double quotes, `\"` does not close the value and becomes `"`.
+- Otherwise cut it at the first comment and trim the end. A `#` starts a comment only when it is at the start or after whitespace, **and** at the end or before whitespace. The second condition is stricter than YAML: the agent often writes titles such as `Route #9 closes` without quotes.
 
 ### `FrontmatterHasEndedRealDate`
 
@@ -67,6 +72,12 @@ For `GetFrontmatterField(…, "description")` unless noted:
 | `body without frontmatter` | null |
 | `---\ntitle: foo\n---\n\ndescription: in the body\n` | null |
 | `---\ndescription: foo\n---\n`, key `desc` or `nonexistent` | null |
+| `# Notes\n\n---\n\ndescription: x\n\n---\n` (rules, not a block) | null |
+| `---\na: 1\n-----\nb: 2\n---\n`, key `b` | `2` |
+| Value `"open"`, `'open'`, `open  # open \| closed` or `"open" # note` | `open` |
+| Value `"Bus # 9"` | `Bus # 9` |
+| Value `Route #9 closes`, `Route#9`, `a --- b` or `"Mill" and "Dock"` | unchanged |
+| Value `# only a comment` or `""` | null |
 | Null or empty content, or null or empty key | null |
 
 For `FrontmatterHasEndedRealDate`: true for `ended_real_date: 2026-05-21` inside the block, also when the line is indented. False when the value is missing or only spaces, the key is absent, there is only one fence or none, the key is only in the body, or the content is null or empty.
@@ -306,8 +317,31 @@ Paths are relative to the city folder, with forward slashes, because the agent u
 | No `settings.json`; or `{ "secrets_visibility": "hidden" }`; or `{ "bootstrapped": false }`; or `{ not json` | `ResolveBootstrapped` | false |
 | `{ "bootstrapped": true }` | | true |
 
+## `OpenEvents`
+
+```csharp
+public sealed class OpenEvent
+{
+    public string Path, Title, Date, Deadline, Type;
+    public bool IsElection { get; }   // Type is "election", ignoring case
+}
+public static class OpenEvents
+{
+    public static List<OpenEvent> Scan(string cityDir, Action<string> warn = null);
+}
+```
+
+The one reader for open events. The panel's inbox ([16](16-panel-bridge.md)) and the active-events cap ([15](15-active-events.md)) both use it, so they agree on what is open.
+
+1. Return an empty list when `cityDir` is null or empty or has no `events/` folder. If the folder can't be listed, call `warn` and return an empty list.
+2. Read each `events/*.md` in full, sorted by name ignoring case, with a sharing mode that allows a writer. Skip files that can't be read. Don't read only the start: options with long criteria push the end of the frontmatter past any small limit.
+3. Keep files whose `status` ([`GetFrontmatterField`](#getfrontmatterfield)) is `open`, ignoring case.
+4. `Path` is `events/<file name>`. `Title` falls back to the file name without extension, the other fields to an empty string (`Deadline` reads `in_world_deadline`).
+5. Sort by `Deadline` (ordinal), empty ones last. Equal deadlines keep file order, so use a stable sort.
+
+Acceptance: `status: "open"`, `'open'`, `Open` and `open  # note` all count; `resolved`, a missing status and `status: open` in the body don't. A title `Route #9 closes` comes back whole. A `title` or `status` nested under `options` doesn't shadow the top-level one. Frontmatter longer than 4 KB is read. Deadlines `(none)`, `2026-09-01`, `2026-04-01`, `2026-09-01`, `(none)` in files `a`–`e` give `c, b, d, a, e`.
+
 ## Known issues
 
 - **The two open-session checks disagree.** `SessionStub` is blocked by any open session, `CityPointers` looks only at the newest. If an old session was never closed (`S05` open, `S07` closed), `clock.json` reports no open session, but the auto-start setting never starts one either.
 - **`SessionStub` also checks files that aren't sessions.** Any `S*-*.md` without `ended_real_date`, such as `Some-notes.md`, counts as an open session and blocks auto-start. `CityPointers` skips such files.
-- **`GetFrontmatterField` doesn't need the block to come first.** It uses the first two `---` anywhere, so a file with no frontmatter but two horizontal rules is read as if the text between them were frontmatter. A value containing `---` ends the block early.

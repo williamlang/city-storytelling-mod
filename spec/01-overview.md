@@ -114,7 +114,7 @@ All four systems are registered with `UpdateBefore<T>(SystemUpdatePhase.UIUpdate
 | `CityStoryMod.csproj`, `Properties/`, `tests/…csproj`, `UI/webpack.config.js` | [02](02-build-and-packaging.md) |
 | `Mod.cs`, `Settings.cs`, `Locale.cs` | [03](03-lifecycle-settings-locale.md) |
 | `Systems/ExportSystem.cs`, `Systems/Requests/` | [04](04-export-system.md) |
-| `TextUtils.cs`, `PathUtils.cs`, `TemplateScaffolder.cs`, `CityRename.cs`, `SessionStub.cs`, `Storyteller/CityPointers.cs` | [05](05-city-folder.md) |
+| `TextUtils.cs`, `PathUtils.cs`, `TemplateScaffolder.cs`, `CityRename.cs`, `SessionStub.cs`, `Storyteller/CityPointers.cs`, `Storyteller/OpenEvents.cs` | [05](05-city-folder.md) |
 | `Systems/Collectors/` | [07](07-snapshot-collectors.md) |
 | `Snapshot/` | [08](08-snapshot-diff.md) |
 | `Storyteller/ElectionsBridge.cs`, `InfoLoomBridge.cs`, `CustomChirpsBridge.cs` | [09](09-peer-mod-bridges.md) |

@@ -187,6 +187,56 @@ namespace CityStoryMod.Tests
                 string md = "---\ndescription: foo\n---\n";
                 TextUtils.GetFrontmatterField(md, "desc").Should().BeNull();
             }
+
+            [Theory]
+            [InlineData("\"open\"", "open")]
+            [InlineData("'open'", "open")]
+            [InlineData("open   # open | resolved | expired", "open")]
+            [InlineData("\"open\"  # quoted, with a comment", "open")]
+            [InlineData("\"Bus # 9\"", "Bus # 9")]
+            [InlineData("\"The \\\"Mill\\\" fire\"", "The \"Mill\" fire")]
+            [InlineData("\"Mill\" and \"Dock\"", "\"Mill\" and \"Dock\"")]
+            [InlineData("Route #9 closes", "Route #9 closes")]
+            [InlineData("Route#9", "Route#9")]
+            [InlineData("the mayor's son", "the mayor's son")]
+            [InlineData("\"unterminated", "\"unterminated")]
+            [InlineData("a --- b", "a --- b")]
+            public void unwraps_quotes_and_trailing_comments(string written, string expected)
+            {
+                string md = "---\nfield: " + written + "\nnext: x\n---\n";
+                TextUtils.GetFrontmatterField(md, "field").Should().Be(expected);
+                TextUtils.GetFrontmatterField(md, "next").Should().Be("x");
+            }
+
+            [Theory]
+            [InlineData("# only a comment")]
+            [InlineData("\"\"")]
+            [InlineData("''")]
+            public void returns_null_when_nothing_is_left_after_unwrapping(string written)
+            {
+                TextUtils.GetFrontmatterField("---\nfield: " + written + "\n---\n", "field")
+                    .Should().BeNull();
+            }
+
+            [Fact]
+            public void block_must_open_the_file()
+            {
+                string rules = "# Notes\n\n---\n\ndescription: between two rules\n\n---\n";
+                TextUtils.GetFrontmatterField(rules, "description").Should().BeNull();
+            }
+
+            [Fact]
+            public void accepts_blank_lines_a_bom_and_windows_line_endings_before_the_block()
+            {
+                TextUtils.GetFrontmatterField("\uFEFF\r\n---\r\ndescription: foo\r\n---\r\n", "description")
+                    .Should().Be("foo");
+            }
+
+            [Fact]
+            public void a_longer_dash_line_does_not_close_the_block()
+            {
+                TextUtils.GetFrontmatterField("---\na: 1\n-----\nb: 2\n---\n", "b").Should().Be("2");
+            }
         }
 
     }
