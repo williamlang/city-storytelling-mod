@@ -32,9 +32,9 @@ Repo root, `Sdk="Microsoft.NET.Sdk"`, default globbing.
 <PropertyGroup>
   <Configurations>Debug;Release</Configurations>
   <Authors>lang14</Authors>
-  <AssemblyVersion>0.5.0.0</AssemblyVersion>
-  <FileVersion>0.5.0</FileVersion>
-  <Version>0.5.0</Version>
+  <AssemblyVersion>0.8.0.0</AssemblyVersion>
+  <FileVersion>0.8.0</FileVersion>
+  <Version>0.8.0</Version>
   <Product>Ghostwriter</Product>
   <AssemblyTitle>Ghostwriter</AssemblyTitle>
   <Description>An AI ghostwriter that turns your CS2 playthrough into a living narrative — named characters, civic events, and unfolding stories driven by what you build.</Description>
@@ -42,7 +42,7 @@ Repo root, `Sdk="Microsoft.NET.Sdk"`, default globbing.
 </PropertyGroup>
 ```
 
-`AssemblyVersion` is what snapshots report as `mod_version` (see Known issues).
+`AssemblyVersion` is what snapshots report as `mod_version`. All three must match the published `ModVersion` ([below](#publishing)); a test reads both files and fails when they differ.
 
 Then, in this order:
 
@@ -269,7 +269,7 @@ Ghostwriter is MIT-licensed. Source, issue tracker, and developer docs at github
 | `Publish new version (Paradox Mods)` | `dotnet build CityStoryMod.csproj -c Release -t:Publish -p:ModPublisherCommand=NewVersion -nologo` |
 | `Update published metadata (Paradox Mods)` | the same with `ModPublisherCommand=Update`. Changes the store page only: no new build is uploaded or deployed |
 
-The very first publish uses `ModPublisherCommand=Publish`. Publishing needs the game closed and a Paradox account already signed in inside the game. For a new version, first raise `ModVersion` and rewrite `ChangeLog`. Subscribers update on their next launch and there is no rollback.
+The very first publish uses `ModPublisherCommand=Publish`. Publishing needs the game closed and a Paradox account already signed in inside the game. For a new version, first raise `ModVersion`, raise the three version properties in the csproj to match, and rewrite `ChangeLog`. Subscribers update on their next launch and there is no rollback.
 
 ## Test project
 
@@ -297,7 +297,3 @@ Game-coupled code (the systems, collectors, bridges, provider conversations) has
 ## `.gitignore`
 
 `bin/`, `obj/`, `Library/`, `Temp/`, `/.claude/` and `/.dev/` (root only, because `template/.claude/` ships), `.vs/`, `.vscode/*` except `settings.json`, `tasks.json`, `launch.json` and `extensions.json`, `*.user`, `*.userosscache`, `*.suo`, `*.log`, `*.binlog`. `UI/.gitignore` adds `node_modules/`, `build/`, `dist/`, `.vite/`, `*.log`, `.DS_Store`.
-
-## Known issues
-
-- **Assembly version is stale.** The csproj says `0.5.0` while the published version is `0.8.0`. Nothing keeps them in step, so snapshots report `mod_version` `"0.5.0.0"`.
