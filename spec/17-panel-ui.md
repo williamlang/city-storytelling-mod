@@ -281,7 +281,7 @@ Inline text is tokenized left to right with
 (\[([^\]]+)\]\(([^)]+)\))|(\*\*([^*]+)\*\*)|(\*([^*]+)\*)|((?<![\w\u00c0-\u1fff])_([^_]+)_(?![\w\u00c0-\u1fff]))|(`([^`]+)`)
 ```
 
-with the `u` flag, giving `<a>`, `<strong>`, `<em>`, `<em>`, `<code>`. Underscores mark italics only at the edge of a word, so `one_two_three` stays as written. Tokens don't nest. Text between tokens goes through `renderTextWithMapRefs` with `onMapGoto`; text inside tokens doesn't. Links have no `href`; a click calls `onLinkClick` with the target as written, except for `http(s)` links (any letter case), which do nothing. Adjacent plain strings are merged into one before being handed to React, because the game's runtime can render them out of order.
+giving `<a>`, `<strong>`, `<em>`, `<em>`, `<code>`. Underscores mark italics only at the edge of a word, so `one_two_three` stays as written; the letters are ranges because the game's V8 may lack the tables behind `\p{L}`, and one rejected pattern stops the bundle loading. Tokens don't nest. Text between tokens goes through `renderTextWithMapRefs` with `onMapGoto`; text inside tokens doesn't. Links have no `href`; a click calls `onLinkClick` with the target as written, except for `http(s)` links (any letter case), which do nothing. Adjacent plain strings are merged into one before being handed to React, because the game's runtime can render them out of order.
 
 Not supported: nested lists, tables, images, HTML.
 

@@ -11,9 +11,9 @@ namespace CityStoryMod.Storyteller
     //                         (used when the prompt panel's command dropdown
     //                         picks a slash command)
     //   BuildFreeForm(text) — uses the given text directly as the user prompt
-    //                         (used by the in-game prompt panel); on API
-    //                         providers this continues the previous chat
-    //                         prompt's conversation when one is parked
+    //                         (used by the in-game prompt panel); this
+    //                         continues the previous chat prompt's
+    //                         conversation when one is parked
     //
     // Both wire the Conversation through Mod.Storyteller.AttachConversation so
     // dispatcher event subscribers (e.g. PromptUISystem) see the streaming
@@ -79,8 +79,8 @@ namespace CityStoryMod.Storyteller
         // A prompt typed into the chat panel. Unlike the command runs above,
         // this continues the previous chat prompt's conversation when there is
         // one, so a follow-up ("make her older", "why did you pick that
-        // name?") has the context it refers to — matching what `--continue`
-        // gives the CLI path.
+        // name?") has the context it refers to — matching what ClaudeChat
+        // does for the CLI path.
         //
         // Only chat prompts resume. The autonomous runs (/story-driven,
         // /events-resolve) fire every few minutes, and threading them through
@@ -99,7 +99,7 @@ namespace CityStoryMod.Storyteller
                 return await AgentLoop.RunPromptAsync(NewConversation(log), cityDir, userPrompt, log, ct);
 
             string key = SessionKey(Mod.Settings, cityDir);
-            Conversation conv = dispatcher.TakeApiSession(key, out int generation);
+            Conversation conv = dispatcher.ApiSession.Take(key, out int generation);
             if (conv != null && !conv.CanResume)
             {
                 log.Info($"Chat session not resumed (~{conv.LastContextTokens} tokens of context; limit {conv.MaxResumeContextTokens}). Starting fresh.");
@@ -110,7 +110,7 @@ namespace CityStoryMod.Storyteller
 
             RunResult result = await AgentLoop.RunPromptAsync(conv, cityDir, userPrompt, log, ct);
             if (result.Success && conv.CanResume)
-                dispatcher.StoreApiSession(key, conv, generation);
+                dispatcher.ApiSession.Store(key, conv, generation);
             return result;
         }
 

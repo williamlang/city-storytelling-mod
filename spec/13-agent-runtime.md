@@ -6,7 +6,11 @@ How a storyteller run is started, routed, looped, retried and reported. The per-
 
 | File | Contents | Pure C#? |
 |---|---|---|
-| `StorytellerDispatcher.cs` | `StorytellerDispatcher`, `RunResult` | no (`ILog`) |
+| `StorytellerDispatcher.cs` | `StorytellerDispatcher` | no (`ILog`) |
+| `RunSlot.cs` | The one running task and its result | yes |
+| `RunResult.cs` | `RunResult` | yes |
+| `RunError.cs` | Turns an exception into the panel's error line | yes |
+| `SessionSlot.cs` | The parked chat session, one per kind of provider | yes |
 | `StorytellerRun.cs` | Provider routing, chat resume | no |
 | `AgentLoop.cs` | The hop loop for the API providers | no (`ILog`) |
 | `Conversation.cs` | `Conversation` base, `AssistantTurn`, `TurnStop`, `ToolCall`, `ToolResult`, `TokenUsage`, `ToolSchema` | yes |
@@ -132,7 +136,7 @@ public class StorytellerDispatcher
     public delegate Task<RunResult> RunFunc(CancellationToken ct);
     public StorytellerDispatcher(ILog log);
 
-    public bool IsRunning { get; }                 // task exists and has not completed
+    public bool IsRunning { get; }                 // from Start until Tick has drained the result
     public TimeSpan? RunDuration { get; }          // elapsed while running, else null
     public RunResult LastResult { get; private set; }
     public DateTime? LastResultAtUtc { get; private set; }
@@ -150,12 +154,28 @@ public class StorytellerDispatcher
     public void EmitAssistantTurn(AssistantTurn turn);
     public void EmitToolResults(IReadOnlyList<ToolResult> results);
 
-    public bool ShouldContinueCliSession { get; }
-    public void MarkCliSessionStarted();
-    public Conversation TakeApiSession(string key, out int generation);
-    public void StoreApiSession(string key, Conversation conv, int generation);
+    public readonly SessionSlot<Conversation> ApiSession;
+    public readonly SessionSlot<string> CliSession;
     public void ResetSession();
 }
+
+public sealed class RunSlot
+{
+    public bool IsBusy { get; }
+    public TimeSpan? Elapsed { get; }
+    public bool Start(Func<CancellationToken, Task<RunResult>> run, Action<Exception> onError);
+    public void Cancel();
+    public bool TryFinish(out RunResult result);
+}
+
+public sealed class SessionSlot<T> where T : class
+{
+    public T Take(string key, out int generation);
+    public void Store(string key, T session, int generation);
+    public bool Reset();                           // true when a session was held
+}
+
+public static class RunError { public static string Describe(Exception ex); }
 
 public struct RunResult
 {
@@ -175,40 +195,56 @@ One instance exists, `Mod.Storyteller`, created in `Mod.OnLoad` before the syste
 
 ### One run at a time
 
-The gate is the in-process `Task` reference, not a lock file: one CS2 process owns the city folder, and a crash takes the task with it, so there is no stale lock to clean up.
+The gate is the in-process `Task` reference in `RunSlot`, not a lock file: one CS2 process owns the city folder, and a crash takes the task with it, so there is no stale lock to clean up.
 
 | State | `IsRunning` | Leaves by |
 |---|---|---|
 | Idle | false | `Start` |
 | Running | true | the task completing |
-| Completed, not drained | false | `Tick` |
+| Completed, not drained | true | `Tick` |
+
+A completed run keeps the slot until `Tick` has drained it. A second run let in during that gap would replace the first one's result, and its `RunFinished` would never fire. Nobody is turned away by this: the panel shows the run as active until `RunFinished`, and the autonomous loop tries again on its next tick.
 
 `Start(runName, func)`:
 
 1. If `IsRunning`, log and return `false`. Nothing is queued.
-2. Create a `CancellationTokenSource`, record the UTC start time, raise `RunStarted(runName)`.
-3. `Task.Run` a wrapper that awaits `func(token)` and stamps the duration. An `OperationCanceledException` becomes `RunResult.Cancelled()`. Any other exception becomes `RunResult.Failed(ex.ToString())`, the full exception with stack. The task itself never faults.
+2. Raise `RunStarted(runName)`.
+3. Create a `CancellationTokenSource`, record the UTC start time, and `Task.Run` a wrapper that awaits `func(token)` and stamps the duration. An `OperationCanceledException` becomes `RunResult.Cancelled()`. Any other exception becomes `RunResult.Failed(RunError.Describe(ex))`, and the full exception with its stack is logged as a warning. The task itself never faults.
 4. Return `true`.
 
 `Cancel()` does nothing when idle, otherwise it cancels the token. The run ends when the awaited HTTP call or process notices.
 
-`Tick()` is called every frame at the top of `ExportSystem.OnUpdate`, before any of that system's in-game gates, so completions drain at the main menu too. When the task has completed it stores `LastResult` and `LastResultAtUtc`, clears the task, disposes the token source, unsubscribes from the active conversation and forgets it, then raises `RunFinished`.
+`Tick()` is called every frame at the top of `ExportSystem.OnUpdate`, before any of that system's in-game gates, so completions drain at the main menu too. When the task has completed it takes the result out of the slot (`RunSlot.TryFinish`, which hands out each result once and disposes the token source), stores `LastResult` and `LastResultAtUtc`, unsubscribes from the active conversation and forgets it, then raises `RunFinished`.
 
 `AttachConversation(conv)` returns null for null. Otherwise it unsubscribes from any previously active conversation, makes `conv` active, forwards its two events to `AssistantTurn` and `ToolResults`, and returns `conv`. Unsubscribing first matters because a resumed conversation is attached once per run and would otherwise fire twice. `EmitAssistantTurn` and `EmitToolResults` raise the same events for the CLI path, which has no `Conversation`.
 
+### Error messages
+
+`RunError.Describe` gives the one line the panel shows. The first rule that matches decides, after unwrapping an `AggregateException`:
+
+| Exception | Message |
+|---|---|
+| `HttpRequestException` | `Could not reach the model provider. Check your internet connection and try again. (<message of the innermost exception>)` |
+| message of the form `<Name> API <status>: <body>` | `<Name> API <status>: <reason>` plus the advice below. The reason is `error.message` or a string `error` from a JSON body, else the body as it is |
+| exactly `Exception`, a `TimeoutException`, or a type of the mod's own | its message, which was written for the player |
+| anything else | `The run stopped on an unexpected error: <message> Details are in CityStoryMod.log.` |
+
+Each quoted text becomes one line: whitespace runs collapse to a space, more than 300 characters are cut with `…`, and a missing full stop is added. Advice by status:
+
+- 401, 403: `Check the API key in Options.`
+- 404: `Check the model name in Options.`
+- 429: `The provider's rate limit or quota is used up. Wait a while, or check your plan.`
+- 500 and above: `The provider is having trouble. Try again later.`
+
 ### Session continuity
 
-Two independent mechanisms let a follow-up prompt see the previous one.
+Two `SessionSlot`s let a follow-up prompt see the previous one: `ApiSession` parks the `Conversation` object, `CliSession` the Claude Code session id ([14](14-llm-providers.md#chat-session)). A slot holds a session with a string key and a generation counter, under one lock (take and store run on the worker, reset on the main thread).
 
-**CLI:** a boolean. `MarkCliSessionStarted()` sets it after a successful CLI run; while it is set, CLI runs add `--continue`.
+- `Take(key, out generation)` outputs the current generation, returns the session if its key equals `key`, else null. The slot is emptied either way, so a run that doesn't store anything forgets the chat.
+- `Store(key, session, generation)` stores only if `generation` still equals the current one. A reset that lands while a run is in flight therefore wins, and the cleared chat stays cleared.
+- `Reset()` increments the generation and empties the slot.
 
-**API:** a parked `Conversation` with a string key and a generation counter, all under one lock (take and store run on the worker, reset on the main thread).
-
-- `TakeApiSession(key, out generation)` outputs the current generation, returns the parked conversation if its key equals `key`, else null. The slot is emptied either way.
-- `StoreApiSession(key, conv, generation)` stores only if `generation` still equals the current one. A reset that lands while a run is in flight therefore wins, and the cleared chat stays cleared.
-- `ResetSession()` increments the generation, empties the slot and clears the CLI flag.
-
-`ResetSession` is called from `PromptUISystem.ClearChatHistory`, which runs on the save-load edge and on a city rename.
+`ResetSession()` resets both. It is called from `PromptUISystem.ClearChatHistory`, which runs on the save-load edge and on a city rename.
 
 ## `StorytellerRun.cs`
 
@@ -229,11 +265,13 @@ Each returns a function that reads its inputs when it runs, not when it is built
 
 Then route on `Settings.Provider`:
 
-| Entry point | Used by | `AnthropicCLI` | API providers | Resumes the chat? (API) |
+| Entry point | Used by | `AnthropicCLI` | API providers | Part of the chat? |
 |---|---|---|---|---|
-| `Build(name)` | active events | prompt `/<name>` | command file inlined, new conversation | no |
-| `BuildFreeForm(text)` | panel prompt box and command menu | prompt `<text>` | `<text>` as the user message | yes |
-| `BuildCommandWithSuffix(name, suffix)` | quickstart founding | prompt `/<name>\n\n<suffix>` | command file inlined, then suffix, new conversation | no |
+| `Build(name)` | active events | `ClaudeCliRunner.RunAsync(name)`: prompt `/<name>` | command file inlined, new conversation | no |
+| `BuildFreeForm(text)` | panel prompt box and command menu | `RunPromptAsync(text)` | `<text>` as the user message | yes |
+| `BuildCommandWithSuffix(name, suffix)` | quickstart founding | `RunPromptAsync("/<name>\n\n<suffix>")` | command file inlined, then suffix, new conversation | CLI only |
+
+A run that is part of the chat continues the previous one and is continued by the next. The others neither take nor replace the parked session.
 
 **Slash commands.** Claude Code expands `/name` natively. The API providers don't, so `Build` and `BuildCommandWithSuffix` inline the command file (see `RunCommandAsync`). A slash command the player types or picks in the panel goes through `BuildFreeForm`, so on an API provider the model receives the literal text `/session-start` and has to open `.claude/commands/session-start.md` itself, which the city's `CLAUDE.md` tells it about.
 
@@ -254,10 +292,10 @@ They are passed through `Mod.Storyteller.AttachConversation` when a dispatcher e
 **Chat resume (API providers, `BuildFreeForm` only):**
 
 1. `key` = these four joined by `|`: provider name, model (or empty), `OllamaBaseUrl` when the provider is Ollama else empty, `Path.GetFullPath(cityDir)`.
-2. `TakeApiSession(key, out generation)`. If the result isn't null but `CanResume` is false, log it and discard it.
+2. `ApiSession.Take(key, out generation)`. If the result isn't null but `CanResume` is false, log it and discard it.
 3. Create a new conversation if there is none. Attach it.
 4. Run `AgentLoop.RunPromptAsync`.
-5. If the result succeeded and `conv.CanResume`, `StoreApiSession(key, conv, generation)`.
+5. If the result succeeded and `conv.CanResume`, `ApiSession.Store(key, conv, generation)`.
 
 A run that failed, was cancelled, hit the hop cap with calls outstanding, or was cut off is not parked, because its transcript may be one the provider would reject. The next prompt starts fresh. Autonomous runs don't take or replace the parked chat: they fire every few minutes and would re-send an ever-growing history.
 
@@ -594,6 +632,27 @@ If `retry-after-ms` parses, `retry-after` isn't consulted, even when the first i
 
 ## Acceptance
 
+`RunSlot`:
+
+- A finished run's result comes out of `TryFinish` once; after that the slot is free and `Elapsed` is null.
+- `Start` after the task has ended but before `TryFinish` returns false, and `TryFinish` still gives the first run's result.
+- `Cancel` on a waiting run gives `Cancelled`; on an idle slot it does nothing.
+- A run that throws gives a failure with `RunError`'s message, and `onError` gets the exception itself.
+
+`RunError.Describe`:
+
+| Exception | Expect |
+|---|---|
+| `Anthropic API 401: {"type":"error","error":{"message":"invalid x-api-key"}}` | `Anthropic API 401: invalid x-api-key. Check the API key in Options.` |
+| `Ollama API 404: {"error":"model 'nope' not found"}` | `Ollama API 404: model 'nope' not found. Check the model name in Options.` |
+| `Gemini API 503: <html>\n  busy\n</html>` | `Gemini API 503: <html> busy </html>. The provider is having trouble. Try again later.` |
+| `Anthropic API 400: …` with a message | the message, no advice |
+| `HttpRequestException` around a DNS failure | starts with `Could not reach the model provider.` and names the host |
+| `NullReferenceException` | starts with `The run stopped on an unexpected error:`, ends with the pointer to the log, no stack |
+| a 5000-character body | under 350 characters, one line |
+
+`SessionSlot`: a stored session comes back once and only for its key; asking with another key discards it. A `Reset` between `Take` and `Store` makes the store a no-op, and the next `Take` starts a new generation that can store again.
+
 `HttpRetry`, with a scripted `HttpMessageHandler` and a `delay` that records and returns at once:
 
 | Script | Expect |
@@ -638,5 +697,3 @@ If `retry-after-ms` parses, `retry-after` isn't consulted, even when the first i
 
 - **The `clearMessages` trigger doesn't reset the session.** It only wipes the visible chat; `ResetSession` runs only through `ClearChatHistory` (save-load, rename). Nothing in the panel calls the trigger today ([16](16-panel-bridge.md)), but a clear button wired to it would leave the next prompt continuing the old conversation. Comments in the original say a chat clear resets the session.
 - **Success messages are never shown.** The panel shows `RunResult.Message` only for failures, so "Hop cap reached" and "final reply was cut off" reach nobody.
-- **A completion can be lost.** `IsRunning` turns false when the task ends, before `Tick` drains it. A `Start` in that gap replaces the task: `RunFinished` never fires for the first run and its token source isn't disposed. The window is within one frame.
-- **`Failed(ex.ToString())` puts a full stack trace in the panel's error slot** for any provider exception.

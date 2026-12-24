@@ -2,9 +2,9 @@
 
 The wire formats behind the four API providers, and the Claude Code CLI subprocess. The loop that drives the API providers, the base class, the tool list and the retry helper are in [13](13-agent-runtime.md).
 
-**Files to create** (namespace `CityStoryMod.Storyteller`, under `Storyteller/`): `AnthropicConversation.cs`, `AnthropicPromptCache.cs`, `OpenAiConversation.cs`, `GeminiConversation.cs`, `OllamaConversation.cs`, `ResponseParsing.cs`, `ClaudeCliRunner.cs`.
+**Files to create** (namespace `CityStoryMod.Storyteller`, under `Storyteller/`): `AnthropicConversation.cs`, `AnthropicPromptCache.cs`, `OpenAiConversation.cs`, `GeminiConversation.cs`, `OllamaConversation.cs`, `ResponseParsing.cs`, `ClaudeCliRunner.cs`, `ClaudeChat.cs`, `ClaudeStream.cs`, `ChildProcess.cs`.
 
-`AnthropicPromptCache.cs` and `ResponseParsing.cs` are pure C# and unit-tested. The rest use `Colossal.Logging.ILog`.
+`AnthropicPromptCache.cs`, `ResponseParsing.cs`, `ClaudeChat.cs`, `ClaudeStream.cs` and `ChildProcess.cs` are pure C# and unit-tested. The rest use `Colossal.Logging.ILog`.
 
 **Depends on:** [13](13-agent-runtime.md), `Settings` ([03](03-lifecycle-settings-locale.md)), `PathUtils.FindExecutable` ([05](05-city-folder.md)).
 
@@ -20,7 +20,7 @@ API details are as of the baseline date in the [README](README.md). Check them a
 | Output cap | 16000 | none sent | none sent | 8192 | the CLI's |
 | `HttpClient.Timeout` | 10 min | 10 min | 10 min | 5 min | none |
 | `HttpRetry` | yes | yes | yes | timeout only | n/a |
-| Resumable chat | up to 120000 tokens | same | same | never (budget 0) | `--continue` |
+| Resumable chat | up to 120000 tokens | same | same | never (budget 0) | `--resume <id>` |
 | Prompt caching | explicit | automatic | reported only | not reported | the CLI's |
 | Uses `Settings.Model` | yes | yes | yes | yes | **no** |
 
@@ -261,7 +261,33 @@ public static class ClaudeCliRunner
 }
 ```
 
-`RunAsync` calls `RunPromptAsync` with `"/" + commandName`. Claude Code reads the city's `CLAUDE.md`, expands slash commands and runs its own Read/Write/Edit/Glob/Grep loop in the city folder. `AgentLoop`, `ToolExecutor` and the tool list aren't involved, and no key passes through the mod.
+`RunPromptAsync` runs a prompt of the player's as part of their chat (see [Chat session](#chat-session)). `RunAsync` runs `"/" + commandName` in a session of its own and leaves the chat alone. Claude Code reads the city's `CLAUDE.md`, expands slash commands and runs its own Read/Write/Edit/Glob/Grep loop in the city folder. `AgentLoop`, `ToolExecutor` and the tool list aren't involved, and no key passes through the mod.
+
+```csharp
+public static class ClaudeChat          // which session a chat prompt continues
+{
+    public static Task<RunResult> RunAsync(
+        SessionSlot<string> chat, string key,
+        Func<string, Task<ClaudeAttempt>> attempt, Action<string> log);
+}
+public struct ClaudeAttempt
+{ public RunResult Result; public bool Cancelled; public string SessionId; public bool Answered; public string ErrorKind; }
+
+public sealed class ClaudeStream        // the stdout parser
+{
+    public ClaudeStream(Action<AssistantTurn> onTurn, Action<IReadOnlyList<ToolResult>> onToolResults,
+        Action<string> info, Action<string> warn);
+    public void Feed(string line);
+    public string SessionId { get; }  public bool Answered { get; }  public string ErrorKind { get; }
+    public string ResultSubtype { get; }  public string ResultErrors { get; }  public TokenUsage Usage { get; }
+}
+
+public static class ChildProcess        // the process itself
+{
+    public static Task<int?> RunAsync(ProcessStartInfo psi, string input,
+        Action<string> onOutput, Action<string> onError, Action<string> warn, CancellationToken ct);
+}
+```
 
 ### Launch
 
@@ -272,47 +298,74 @@ public static class ClaudeCliRunner
    Could not find the `claude` executable on PATH. Install Claude Code (https://claude.ai/code) and confirm `claude --version` works from the same shell CS2 was launched from.
    ```
 
-3. Arguments, with `--continue` only when `Mod.Storyteller.ShouldContinueCliSession`:
+3. Arguments, the second form when there is a chat session to resume:
 
    ```
    -p --permission-mode acceptEdits --output-format stream-json --verbose
-   -p --continue --permission-mode acceptEdits --output-format stream-json --verbose
+   -p --resume <session id> --permission-mode acceptEdits --output-format stream-json --verbose
    ```
 
 4. Start with the city dir as working directory, `UseShellExecute = false`, no window, all three streams redirected, stdout decoded as UTF-8. The environment is inherited unchanged. Failure → `Failed($"Failed to start `claude`: {message}")`.
-5. Begin reading stdout and stderr by line, then write the prompt to stdin and close it. A stdin failure is only logged.
+5. Begin reading stdout and stderr by line, then write the prompt to stdin and close it. Write UTF-8 bytes without a byte order mark to the base stream: `StandardInput` itself encodes with the console code page. A stdin failure is only logged.
+6. Creating that `StandardInput` writer already emits its encoding's byte order mark, and a system set to UTF-8 has one; Claude Code would then no longer see the leading `/` of a command. .NET Framework 4.8 has no `ProcessStartInfo.StandardInputEncoding`, but the game's runtime does, so set it by reflection to UTF-8 without a mark before the start.
 
-Why stdin: it avoids every Windows quoting problem with free-form text. Why `acceptEdits`: print mode has nobody to ask, so without it canon writes are silently refused. The city's scaffolded `.claude/settings.json` ([20](20-template-commands-and-files.md)) allows the narrower git commands. Why `--verbose`: `-p` requires it for `stream-json`. Why `--continue` waits for a first success: Claude Code fails when there is no session to continue.
+Why stdin: it avoids every Windows quoting problem with free-form text. Why `acceptEdits`: print mode has nobody to ask, so without it canon writes are silently refused. The city's scaffolded `.claude/settings.json` ([20](20-template-commands-and-files.md)) allows the narrower git commands. Why `--verbose`: `-p` requires it for `stream-json`. Why `--resume` and not `--continue`: the latter takes the newest session in the folder, which may be an autonomous run's or one the player had in a terminal.
+
+### Cancel
+
+`ChildProcess.RunAsync` waits for the process to exit and its output pipes to close, or for the token, whichever comes first. npm installs `claude` as a `.cmd`, so the process started is `cmd.exe` and the one doing the work is its child; killing only the first would leave the second writing files. On cancel:
+
+1. Stop passing on output.
+2. Unless the process has exited, run `taskkill /PID <pid> /T /F` from the system directory, without a window, for at most 5 s. The process object still holds a handle, so Windows can't have given the pid to another process. If the process is alive 1 s later, fall back to `Process.Kill`.
+3. Wait up to 3 s for the pipes to close. If something still holds them, log that and leave it; the process object is disposed once they close.
+4. Return null, which the runner reports as cancelled.
+
+`Cancel` is called on the main thread, so none of this may run inside the token's callback: it only completes a `TaskCompletionSource` that continues asynchronously. The write to stdin isn't awaited either, because a child that never reads would block it.
 
 ### Output
 
-Each stdout line is one JSON object. A line that doesn't parse is logged and skipped. By `type`:
+Each stdout line is one JSON object. A line that doesn't parse is logged and skipped. Whatever its type, an event's `session_id` replaces the remembered one if it consists of letters, digits, `-` and `_` and doesn't start with a dash (it goes back onto a command line). By `type`:
 
 | `type` | Handling |
 |---|---|
-| `assistant` | From `message.content`: concatenate `text` blocks, collect `tool_use` blocks. Build an `AssistantTurn` (`RequiresToolResponse` = has calls, usage from `message.usage`, Anthropic field names) and pass it to `EmitAssistantTurn`. Add the usage to the run total |
+| `assistant` | From `message.content`: concatenate `text` blocks, collect `tool_use` blocks. Build an `AssistantTurn` (`RequiresToolResponse` = has calls, usage as described below) and pass it to `EmitAssistantTurn`. Remember that the model answered, and the event's `error` if it has one |
 | `user` | From `message.content`: each `tool_result` block becomes a `ToolResult` (`tool_use_id`, `is_error` default false). Its content is a string, or an array whose `text` parts are concatenated. If any, pass them to `EmitToolResults` |
-| `result` | Remember `subtype`, and `errors[]` joined with `; `. Its usage is logged only, not added |
+| `result` | Remember `subtype`, and `errors[]` joined with `; `. Add its `usage` to the final figure |
 | other | Ignored |
 
 ```json
-{"type":"assistant","message":{"content":[{"type":"tool_use","id":"toolu_01","name":"Read","input":{"file_path":"clock.json"}}],"usage":{"input_tokens":3,"output_tokens":41}}}
+{"type":"assistant","session_id":"0b5e…","parent_tool_use_id":null,"message":{"id":"msg_01","content":[{"type":"tool_use","id":"toolu_01","name":"Read","input":{"file_path":"clock.json"}}],"usage":{"input_tokens":3,"output_tokens":41}}}
 {"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_01","content":"{...}"}]}}
-{"type":"result","subtype":"success","is_error":false,"usage":{"input_tokens":9,"output_tokens":620}}
+{"type":"result","session_id":"0b5e…","subtype":"success","is_error":false,"usage":{"input_tokens":9,"output_tokens":620}}
 ```
+
+**Tokens** (Anthropic field names). Claude Code sends one `assistant` event per content block, each repeating the `usage` of the whole message. A turn's usage is therefore `message.usage` for the first event with a given `message.id` and zero for the rest, so the panel's live figure, which adds up the turns, counts each message once. Its output count stays low, because the events carry the usage known when the response began.
+
+The final figure is the sum of the `result` events' `usage`. There is usually one; background work that ends late starts another turn with a result of its own, and each covers only its turn. If they are missing or all zero, the live sum stands in. `result.usage` leaves out subagents, so messages with a `parent_tool_use_id` aren't counted live either. `modelUsage` includes subagents, but in a resumed session it covers the earlier runs too.
 
 ### Finish
 
 Wait for exit on a worker. Then, in order:
 
-1. Cancelled → `RunResult.Cancelled()`. Cancellation kills the process.
+1. Cancelled → `RunResult.Cancelled()`.
 2. Exit code not 0 → `Failed($"claude -p exited with code {exit}: {tail}")`, `tail` being the last 400 characters of trimmed stderr, prefixed `…` when cut, or `(empty)`.
 3. A `result` subtype other than `success` → `Failed($"claude -p result: {subtype} — {errors}")` with errors cut to 400 characters, or without the dash part when there are none. The CLI can exit 0 after such an error, and the player would otherwise see a silent success with no files.
-4. Otherwise call `MarkCliSessionStarted()` and return `Ok(filesWritten)`.
+4. Otherwise `Ok(filesWritten)`.
 
 Cases 2 to 4 carry the token total. `filesWritten` is the number of files under `canon`, `characters`, `companies`, `places`, `factions`, `events`, `sessions`, `stories` and `secrets` (recursive) whose last write time is at or after the start of the run. `snapshots/` is excluded because the mod writes it.
 
-Because `--continue` depends only on that flag, every CLI run after the first success continues the latest session in the folder, autonomous runs included.
+### Chat session
+
+`ClaudeChat.RunAsync` wraps `RunPromptAsync`. It keeps the session id in the dispatcher's `CliSession` ([13](13-agent-runtime.md#session-continuity)), keyed by the full path of the city dir: Claude Code finds a session by id from any folder, so a stale id would drag one city's chat into another.
+
+1. Take the stored id, if any, and run the prompt with it.
+2. If that run was resumed, failed, wasn't cancelled, and no `assistant` event arrived, the session couldn't be resumed. Claude Code exits with code 1 and `No conversation found with session ID: …` when it has deleted the transcript. Nothing has been done yet, so forget the id and run the prompt once more in a new session.
+3. Store for the next prompt:
+   - after a success, the id the run reported;
+   - after a cancel, or a failure with an `error` of `authentication_failed`, `oauth_org_not_allowed`, `account_on_hold`, `billing_error`, `cloud_credential_error`, `rate_limit`, `overloaded`, `server_error` or `model_not_found`, the id it resumed. These say nothing about the session, and a chat should survive a used-up plan;
+   - after any other failure, nothing. If the transcript itself is what the provider rejects, every later prompt would fail too.
+
+Prompts typed into the panel, slash commands among them, and the quickstart founding go through this. Autonomous runs don't: they fire every few minutes, would grow the transcript and would bring their own context into the player's chat.
 
 ## Acceptance
 
@@ -340,12 +393,35 @@ Because `--continue` depends only on that flag, every CLI run after the first su
 | Gemini `MAX_TOKENS` without parts | `MaxTokens` |
 | Gemini usage 100 prompt, 30 cached, 40 candidates, 500 thoughts | input 70, output 540 |
 
-The conversation classes have no automated tests. Check each in-game: a chat prompt that reads and writes a file, a follow-up that depends on it, a wrong key (visible error, no retries), and Cancel mid-run.
+`ClaudeStream`, fed made-up lines:
+
+- Three events with message id `m1` and usage 3 in, 5 out, then one with `m2` and 4 in, 6 out: four turns whose usage adds up to 7 in, 11 out.
+- A `result` with other numbers replaces that sum. Two results add up. A result of zeros leaves the live sum.
+- An event with a `parent_tool_use_id` gives a turn and no usage.
+- The last valid `session_id` wins; `x & del` and `--fork-session` are ignored.
+- A line that isn't JSON gives one warning, and the next line still works.
+
+`ClaudeChat`, with scripted attempts, looking at the ids they are asked to resume:
+
+| Prompts | Resumed ids |
+|---|---|
+| success `s1`, success `s2`, success | none, `s1`, `s2` |
+| success `s1`; fails unanswered, then success `s2`; success | none, `s1`, none, `s2`; the second prompt reports success |
+| first prompt fails unanswered, success | none, none (not repeated) |
+| success `s1`; fails after an answer with no `error`, `unknown` or `invalid_request`; success | none, `s1`, none |
+| success `s1`; cancelled; fails with `rate_limit`; success | none, `s1`, `s1`, `s1` |
+| `Reset` during the run, success | none, none |
+| success `s1` in one city, prompt in another | none, none |
+
+`ChildProcess`, with a temporary `.cmd` as the stand-in for `claude.cmd`:
+
+- Returns the exit code and passes on the output lines.
+- A child that dumps its stdin as hex shows the UTF-8 bytes of a prompt with accents, CJK and an emoji, and no `EF-BB-BF` (outside the game, only in a console that isn't set to UTF-8).
+- Cancel while the batch file's child sleeps: returns null and the child is gone, also when it never read a large input.
+- Cancel when the child was detached (`cmd /c start /b …`) and still holds stdout: returns null within seconds, with a warning.
+
+The conversation classes and `ClaudeCliRunner` have no automated tests. Check each in-game: a chat prompt that reads and writes a file, a follow-up that depends on it, a wrong key (visible error, no retries), and Cancel mid-run.
 
 ## Known issues
 
-- **CLI: cancelling may not stop the work.** npm installs `claude` as a `.cmd`, so the process killed is `cmd.exe`; the Node process under it can keep running and writing files. It also holds the output pipe, so the wait for exit, and with it the run slot, may last until it finishes.
-- **CLI: non-ASCII prompts can be garbled.** Stdin uses the default console encoding. A comment says UTF-8 is set after start, but nothing does it.
-- **CLI: token totals are probably too high.** Claude Code emits one `assistant` event per content block, each repeating the same message's usage, and all are summed. The `result` event's total is the accurate one and is only logged.
-- **CLI: autonomous runs share the player's chat session** through `--continue`, unlike the API path. They grow that transcript and inherit its context.
-- **CLI: no reset guard.** A `ResetSession` that lands as a run is finishing can be undone by its `MarkCliSessionStarted`. The API path has the generation counter for this.
+- **CLI: a failed request can show an empty reason.** The error line is built from stderr, but Claude Code reports a missing sign-in or a used-up plan on stdout. The panel then shows `claude -p exited with code 1: (empty)`, and only the chat has the reason.
