@@ -56,7 +56,7 @@ namespace CityStoryMod
 
         public void OnDispose()
         {
-            Storyteller?.Cancel();
+            Storyteller?.Shutdown();
             Storyteller = null;
 
             Settings?.UnregisterInOptionsUI();

@@ -39,7 +39,7 @@ Why `UIUpdate`: it keeps ticking while the game is paused; `GameSimulation` does
 
 ### `OnDispose`
 
-Cancel any storyteller run and clear `Storyteller`; call `Settings.UnregisterInOptionsUI()` and clear `Settings`. Other code therefore treats both as nullable.
+Call `Storyteller.Shutdown()` ([13](13-agent-runtime.md)), which cancels any run and waits briefly for it to end, and clear `Storyteller`; call `Settings.UnregisterInOptionsUI()` and clear `Settings`. Other code therefore treats both as nullable.
 
 ## `LlmProvider`
 

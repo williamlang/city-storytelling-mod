@@ -36,7 +36,9 @@ namespace CityStoryMod.Storyteller
                 {
                     result = await run(token);
                 }
-                catch (OperationCanceledException)
+                // A timeout inside the run can surface as the same exception; the
+                // player cancelled nothing then.
+                catch (OperationCanceledException) when (token.IsCancellationRequested)
                 {
                     result = RunResult.Cancelled();
                 }
@@ -51,6 +53,16 @@ namespace CityStoryMod.Storyteller
         }
 
         public void Cancel() => _cts?.Cancel();
+
+        // For shutdown: gives a cancelled run a moment to clean up after itself
+        // (the CLI path has a process tree to kill), because its worker thread
+        // dies with the game. Returns false if it was still going at the timeout.
+        public bool CancelAndWait(TimeSpan timeout)
+        {
+            if (_task == null) return true;
+            _cts.Cancel();
+            return _task.Wait(timeout);
+        }
 
         // Hands out a finished run's result and frees the slot. Returns false
         // when there is nothing to hand out, so each result comes out once.

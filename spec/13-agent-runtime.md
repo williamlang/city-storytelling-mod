@@ -157,6 +157,7 @@ public class StorytellerDispatcher
     public readonly SessionSlot<Conversation> ApiSession;
     public readonly SessionSlot<string> CliSession;
     public void ResetSession();
+    public void Shutdown();
 }
 
 public sealed class RunSlot
@@ -165,6 +166,7 @@ public sealed class RunSlot
     public TimeSpan? Elapsed { get; }
     public bool Start(Func<CancellationToken, Task<RunResult>> run, Action<Exception> onError);
     public void Cancel();
+    public bool CancelAndWait(TimeSpan timeout);   // false when the run outlasts it
     public bool TryFinish(out RunResult result);
 }
 
@@ -191,7 +193,7 @@ public struct RunResult
 }
 ```
 
-One instance exists, `Mod.Storyteller`, created in `Mod.OnLoad` before the systems are registered and cancelled in `Mod.OnDispose`.
+One instance exists, `Mod.Storyteller`, created in `Mod.OnLoad` before the systems are registered. `Mod.OnDispose` calls `Shutdown()`, which cancels the run and waits up to 3 s for it to end: worker threads die with the game, and a CLI run still has its process tree to kill.
 
 ### One run at a time
 
@@ -209,7 +211,7 @@ A completed run keeps the slot until `Tick` has drained it. A second run let in 
 
 1. If `IsRunning`, log and return `false`. Nothing is queued.
 2. Raise `RunStarted(runName)`.
-3. Create a `CancellationTokenSource`, record the UTC start time, and `Task.Run` a wrapper that awaits `func(token)` and stamps the duration. An `OperationCanceledException` becomes `RunResult.Cancelled()`. Any other exception becomes `RunResult.Failed(RunError.Describe(ex))`, and the full exception with its stack is logged as a warning. The task itself never faults.
+3. Create a `CancellationTokenSource`, record the UTC start time, and `Task.Run` a wrapper that awaits `func(token)` and stamps the duration. An `OperationCanceledException` becomes `RunResult.Cancelled()` if the token was cancelled; without that it is a timeout from inside the run and counts as a failure. Any other exception becomes `RunResult.Failed(RunError.Describe(ex))`, and the full exception with its stack is logged as a warning. The task itself never faults.
 4. Return `true`.
 
 `Cancel()` does nothing when idle, otherwise it cancels the token. The run ends when the awaited HTTP call or process notices.
@@ -637,7 +639,8 @@ If `retry-after-ms` parses, `retry-after` isn't consulted, even when the first i
 - A finished run's result comes out of `TryFinish` once; after that the slot is free and `Elapsed` is null.
 - `Start` after the task has ended but before `TryFinish` returns false, and `TryFinish` still gives the first run's result.
 - `Cancel` on a waiting run gives `Cancelled`; on an idle slot it does nothing.
-- A run that throws gives a failure with `RunError`'s message, and `onError` gets the exception itself.
+- A run that throws gives a failure with `RunError`'s message, and `onError` gets the exception itself. That includes a `TaskCanceledException` nobody asked for.
+- `CancelAndWait` returns true once a cancelled run has cleaned up, or when idle, and false when the run ignores the cancel past the timeout.
 
 `RunError.Describe`:
 
@@ -695,5 +698,4 @@ If `retry-after-ms` parses, `retry-after` isn't consulted, even when the first i
 
 ## Known issues
 
-- **The `clearMessages` trigger doesn't reset the session.** It only wipes the visible chat; `ResetSession` runs only through `ClearChatHistory` (save-load, rename). Nothing in the panel calls the trigger today ([16](16-panel-bridge.md)), but a clear button wired to it would leave the next prompt continuing the old conversation. Comments in the original say a chat clear resets the session.
-- **Success messages are never shown.** The panel shows `RunResult.Message` only for failures, so "Hop cap reached" and "final reply was cut off" reach nobody.
+None known.

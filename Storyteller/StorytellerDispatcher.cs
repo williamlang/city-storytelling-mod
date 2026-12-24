@@ -23,6 +23,8 @@ namespace CityStoryMod.Storyteller
     {
         public delegate Task<RunResult> RunFunc(CancellationToken ct);
 
+        static readonly TimeSpan ShutdownWait = TimeSpan.FromSeconds(3);
+
         readonly ILog _log;
         readonly RunSlot _slot = new RunSlot();
         Conversation _activeConversation;
@@ -110,6 +112,13 @@ namespace CityStoryMod.Storyteller
             if (!IsRunning) return;
             _slot.Cancel();
             _log.Info("Storyteller run cancellation requested.");
+        }
+
+        // Called once, when the mod is unloaded.
+        public void Shutdown()
+        {
+            if (!_slot.CancelAndWait(ShutdownWait))
+                _log.Warn("Storyteller run still going at shutdown; not waiting for it.");
         }
 
         // Called from the main thread (ExportSystem.OnUpdate). Drains a completed

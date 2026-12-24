@@ -781,9 +781,8 @@ namespace CityStoryMod.Systems
         {
             try { Mod.Storyteller?.Cancel(); } catch { /* cancel best-effort */ }
             // Reset session continuity too — clearing the chat means the
-            // visible history is wiped, and we don't want the next run (CLI
-            // `--continue` or a resumed API conversation) to pick up context
-            // the player no longer sees.
+            // visible history is wiped, and we don't want the next prompt to
+            // pick up context the player no longer sees.
             try { Mod.Storyteller?.ResetSession(); } catch { /* best-effort */ }
             // The cancelled run ends later; this is what keeps it out of the
             // cleared chat.

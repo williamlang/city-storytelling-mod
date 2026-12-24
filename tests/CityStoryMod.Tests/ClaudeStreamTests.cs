@@ -62,6 +62,16 @@ namespace CityStoryMod.Tests
             _stream.ResultSubtype.Should().Be("success");
         }
 
+        [Theory]
+        [InlineData("{'type':'result','subtype':'success','is_error':true,'result':'Please run /login'}", "Please run /login")]
+        [InlineData("{'type':'result','subtype':'error_during_execution','errors':['one','two'],'result':'x'}", "one; two")]
+        [InlineData("{'type':'result','subtype':'success','result':''}", null)]
+        public void the_failure_reason_comes_from_the_result_event(string line, string expected)
+        {
+            Feed(line);
+            _stream.FailureReason.Should().Be(expected);
+        }
+
         [Fact]
         public void several_results_add_up_because_each_covers_its_own_turn()
         {

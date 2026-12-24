@@ -28,6 +28,7 @@ namespace CityStoryMod.Storyteller
         readonly HashSet<string> _countedMessages = new HashSet<string>();
         TokenUsage _liveUsage;
         TokenUsage _resultUsage;
+        string _resultText;
 
         public ClaudeStream(
             Action<AssistantTurn> onTurn, Action<IReadOnlyList<ToolResult>> onToolResults,
@@ -52,6 +53,10 @@ namespace CityStoryMod.Storyteller
         // ("success" vs an "error_*" variant).
         public string ResultSubtype { get; private set; }
         public string ResultErrors { get; private set; }
+
+        // Why the run failed, as far as stdout tells, or null. A missing sign-in
+        // or a used-up plan is reported there and not on stderr.
+        public string FailureReason => ResultErrors ?? _resultText ?? ErrorKind;
 
         // The run's total. The result event is the accurate source: assistant
         // events carry the usage known when the response began, so their output
@@ -160,6 +165,8 @@ namespace CityStoryMod.Storyteller
             ResultSubtype = (string)obj["subtype"];
             JArray errs = obj["errors"] as JArray;
             if (errs != null && errs.Count > 0) ResultErrors = string.Join("; ", errs);
+            string text = (obj["result"] as JValue)?.Value as string;
+            _resultText = string.IsNullOrWhiteSpace(text) ? null : text;
             // Background work that finishes late starts another turn with a
             // result of its own, and each result covers only its own turn.
             _resultUsage += ParseUsage(obj["usage"] as JObject);

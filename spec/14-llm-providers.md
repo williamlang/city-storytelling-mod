@@ -348,7 +348,7 @@ The final figure is the sum of the `result` events' `usage`. There is usually on
 Wait for exit on a worker. Then, in order:
 
 1. Cancelled → `RunResult.Cancelled()`.
-2. Exit code not 0 → `Failed($"claude -p exited with code {exit}: {tail}")`, `tail` being the last 400 characters of trimmed stderr, prefixed `…` when cut, or `(empty)`.
+2. Exit code not 0 → `Failed($"claude -p exited with code {exit}: {tail}")`, `tail` being the last 400 characters of trimmed stderr, prefixed `…` when cut. With stderr empty it is `stream.FailureReason` (the result event's `errors`, else its `result` text, else the assistant event's `error`), because Claude Code reports a missing sign-in or a used-up plan on stdout; failing that, `no reason given`.
 3. A `result` subtype other than `success` → `Failed($"claude -p result: {subtype} — {errors}")` with errors cut to 400 characters, or without the dash part when there are none. The CLI can exit 0 after such an error, and the player would otherwise see a silent success with no files.
 4. Otherwise `Ok(filesWritten)`.
 
@@ -398,6 +398,7 @@ Prompts typed into the panel, slash commands among them, and the quickstart foun
 - Three events with message id `m1` and usage 3 in, 5 out, then one with `m2` and 4 in, 6 out: four turns whose usage adds up to 7 in, 11 out.
 - A `result` with other numbers replaces that sum. Two results add up. A result of zeros leaves the live sum.
 - An event with a `parent_tool_use_id` gives a turn and no usage.
+- `FailureReason`: `errors` joined with `; `, else a non-blank `result` text, else null.
 - The last valid `session_id` wins; `x & del` and `--fork-session` are ignored.
 - A line that isn't JSON gives one warning, and the next line still works.
 
@@ -424,4 +425,4 @@ The conversation classes and `ClaudeCliRunner` have no automated tests. Check ea
 
 ## Known issues
 
-- **CLI: a failed request can show an empty reason.** The error line is built from stderr, but Claude Code reports a missing sign-in or a used-up plan on stdout. The panel then shows `claude -p exited with code 1: (empty)`, and only the chat has the reason.
+None known.

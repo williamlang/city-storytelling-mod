@@ -34,6 +34,42 @@ namespace CityStoryMod.Tests
         }
 
         [Fact]
+        public void an_inner_timeout_is_not_reported_as_a_cancel()
+        {
+            StartAndLetEnd(_ => throw new TaskCanceledException("timed out"));
+
+            RunResult result = Take();
+            result.Success.Should().BeFalse();
+            result.Message.Should().NotBe("Cancelled").And.Contain("timed out");
+        }
+
+        [Fact]
+        public void shutdown_waits_for_a_cancelled_run_to_clean_up()
+        {
+            bool cleanedUp = false;
+            _slot.Start(async ct =>
+            {
+                try { await Task.Delay(Timeout.Infinite, ct); }
+                finally { Thread.Sleep(100); cleanedUp = true; }
+                return RunResult.Ok(0);
+            }, null);
+
+            _slot.CancelAndWait(TimeSpan.FromSeconds(5)).Should().BeTrue();
+            cleanedUp.Should().BeTrue();
+        }
+
+        [Fact]
+        public void shutdown_gives_up_on_a_run_that_ignores_the_cancel()
+        {
+            var release = new ManualResetEventSlim();
+            _slot.CancelAndWait(TimeSpan.Zero).Should().BeTrue("nothing is running");
+            _slot.Start(_ => { release.Wait(5000); return Done(0); }, null);
+
+            _slot.CancelAndWait(TimeSpan.FromMilliseconds(50)).Should().BeFalse();
+            release.Set();
+        }
+
+        [Fact]
         public void a_result_comes_out_once_and_frees_the_slot()
         {
             StartAndLetEnd(_ => Done(3));

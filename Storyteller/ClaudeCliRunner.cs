@@ -153,10 +153,12 @@ namespace CityStoryMod.Storyteller
         {
             if (exit != 0)
             {
-                string tail;
-                lock (stderrTail) tail = TruncateTail(stderrTail.ToString(), 400);
-                log.Warn($"ClaudeCliRunner: exit={exit}, stderr tail: {tail}");
-                return RunResult.Failed($"claude -p exited with code {exit}: {tail}");
+                string reason;
+                lock (stderrTail) reason = TruncateTail(stderrTail.ToString(), 400);
+                if (reason.Length == 0) reason = Truncate(stream.FailureReason, 400);
+                if (reason.Length == 0) reason = "no reason given";
+                log.Warn($"ClaudeCliRunner: exit={exit}: {reason}");
+                return RunResult.Failed($"claude -p exited with code {exit}: {reason}");
             }
 
             // Exit code 0 but the CLI's own result event reported a
@@ -210,7 +212,6 @@ namespace CityStoryMod.Storyteller
 
         static string TruncateTail(string s, int max)
         {
-            if (string.IsNullOrEmpty(s)) return "(empty)";
             s = s.Trim();
             if (s.Length <= max) return s;
             return "…" + s.Substring(s.Length - max);
