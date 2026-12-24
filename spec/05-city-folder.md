@@ -1,0 +1,313 @@
+# 05 — City folder
+
+Covers `TextUtils.cs`, `PathUtils.cs`, `TemplateScaffolder.cs`, `CityRename.cs`, `SessionStub.cs` (repo root, namespace `CityStoryMod`) and `Storyteller/CityPointers.cs` (namespace `CityStoryMod.Storyteller`).
+
+All six are plain C# with no game references. The test project links them ([02](02-build-and-packaging.md#test-project)), so they must stay that way: only the .NET Framework and, for `TemplateScaffolder` and `CityPointers`, Newtonsoft.Json. Where one of them needs to log, the caller passes an `Action<string>`.
+
+Used by [04](04-export-system.md), [11](11-carto-processor.md) (`Slugify`), [14](14-llm-providers.md) (`FindExecutable`) and [16](16-panel-bridge.md) (`GetFrontmatterField`).
+
+Text files are written as UTF-8 without a byte order mark (`File.WriteAllText`'s default).
+
+## `TextUtils`
+
+```csharp
+public static class TextUtils
+{
+    public static string Slugify(string name);
+    public static bool FrontmatterHasEndedRealDate(string content);
+    public static string GetFrontmatterField(string content, string key);
+}
+```
+
+### `Slugify`
+
+Turns a city or district name into a folder-safe name.
+
+- Null, empty or whitespace input returns null.
+- Letters and digits (`char.IsLetterOrDigit`, so Unicode letters count) are kept, lowercased with `char.ToLowerInvariant`.
+- Every run of other characters becomes one `-`. No dash at the start or end.
+- If nothing is left, returns null. Callers supply their own fallback.
+
+| Input | Output |
+|---|---|
+| `Halverson Crossing` | `halverson-crossing` |
+| `Halverson Crossing E5` | `halverson-crossing-e5` |
+| `HalversonCrossing` | `halversoncrossing` |
+| `Halverson  Crossing`, `Halverson--Crossing`, `Halverson_Crossing!` | `halverson-crossing` |
+| `Halverson Crossing` with a leading or trailing space | `halverson-crossing` |
+| `PORTLAND` | `portland` |
+| `123 Main St.` | `123-main-st` |
+| `a` | `a` |
+| `Café Münch` | `café-münch` |
+| null, empty, spaces, `\t\n`, `!!!`, `   ---  ` | null |
+
+### `GetFrontmatterField`
+
+Reads one `key: value` from a markdown file's leading YAML block. It is a line scan, not a YAML parser: no nesting, lists, multi-line values or unquoting.
+
+1. Return null if `content` is null or `key` is null or empty.
+2. Find the first `---` in the content and the next `---` after it. If either is missing, return null. The block is the text between them.
+3. Split the block on `\n`. For each line, drop leading whitespace. The first line starting with `<key>:` (ordinal, case-sensitive) decides the result: the rest of the line, trimmed, or null if that is empty. Trimming also removes the `\r` of Windows line endings.
+4. No such line: null.
+
+### `FrontmatterHasEndedRealDate`
+
+True when `GetFrontmatterField(content, "ended_real_date")` is not null. This is the test for a closed session: a session file is **open** until its frontmatter has a non-empty `ended_real_date`.
+
+### Acceptance
+
+For `GetFrontmatterField(…, "description")` unless noted:
+
+| Content | Result |
+|---|---|
+| `---\ndescription: Generate story choices\n---\n\nbody` | `Generate story choices` |
+| `---\n  description: indented value\n---\n` | `indented value` |
+| `---\ndescription:\n---\n` | null |
+| `---\ndescription: foo\nno closing fence` | null |
+| `body without frontmatter` | null |
+| `---\ntitle: foo\n---\n\ndescription: in the body\n` | null |
+| `---\ndescription: foo\n---\n`, key `desc` or `nonexistent` | null |
+| Null or empty content, or null or empty key | null |
+
+For `FrontmatterHasEndedRealDate`: true for `ended_real_date: 2026-05-21` inside the block, also when the line is indented. False when the value is missing or only spaces, the key is absent, there is only one fence or none, the key is only in the body, or the content is null or empty.
+
+## `PathUtils`
+
+```csharp
+public static class PathUtils
+{
+    public static string FindExecutable(string path, string[] executableNames);
+}
+```
+
+Finds an executable on a `PATH`-style string. Needed because `Process.Start` with `UseShellExecute = false` does not try extensions such as `.cmd`.
+
+- Null or empty `path`, or null `executableNames`: null.
+- Split `path` on `Path.PathSeparator`. **Directories are the outer loop, names the inner one**: a later name in an earlier directory beats an earlier name in a later directory.
+- Skip blank entries, and any entry or name for which `Path.Combine` throws.
+- Return the first `Path.Combine(directory, name)` that exists as a file, or null.
+
+### Acceptance
+
+With directories A then B on the path:
+
+| Files | Names | Result |
+|---|---|---|
+| `A\claude.cmd` | `claude.cmd` | `A\claude.cmd` |
+| `B\claude.cmd` | `claude.cmd` | `B\claude.cmd` |
+| `A\claude.cmd`, `B\claude.exe` | `claude.cmd`, `claude.exe` | `A\claude.cmd` |
+| `A\claude.exe`, `B\claude.cmd` | `claude.cmd`, `claude.exe` | `A\claude.exe` |
+| none | `claude.cmd` | null |
+| `A\claude.cmd`, path `;A;` | `claude.cmd` | `A\claude.cmd` |
+
+## `TemplateScaffolder`
+
+Keeps each city's copy of the template up to date without ever overwriting a player's edits. Runs on every export.
+
+```csharp
+public static class TemplateScaffolder
+{
+    public struct TemplateFile
+    {
+        public string RelativePath;   // relative to the city folder
+        public byte[] Content;
+    }
+
+    public struct SyncResult
+    {
+        public int Added;
+        public int Updated;
+        public int Unchanged;
+        public List<string> Divergent;   // never null
+    }
+
+    public static SyncResult Sync(string cityDir, IEnumerable<TemplateFile> embedded);
+}
+```
+
+### Manifest
+
+`<city folder>/.template-manifest.json` records the hash of each file as the mod last wrote it: a flat JSON object, indented, from relative path to lowercase hex SHA-256.
+
+```json
+{
+  "CLAUDE.md": "d618348fb63b66ec5f8973299217cf0fa62a33da1cd6c0287c5ea94f750e3e25",
+  ".claude\\commands\\session-start.md": "9f2b26e3749ca208a49c971c6de9f2b903ce7f845a883a987bc464d06a1f1b25"
+}
+```
+
+Keys are `RelativePath` exactly as passed in. The mod's Windows builds pass backslashes below the first level ([02](02-build-and-packaging.md#embedded-template)). Existing cities hold keys in that form, so do not normalize them.
+
+A file is *tracked* when the manifest has its key. Tracking is what separates "the mod wrote this and nobody touched it" from "this was already here".
+
+### `Sync`
+
+Throw `ArgumentException` (parameter `cityDir`) for a null or empty folder. Create the folder. Read the manifest: a missing file, or one that can't be read or isn't a valid JSON object, counts as empty, and non-string values are ignored. Then for each embedded file, with *E* the hash of its content, *M* its manifest hash and *D* the hash of the file on disk:
+
+| On disk | Tracked | Condition | Action | Counted as | New manifest entry |
+|---|---|---|---|---|---|
+| No | either | | Write the file, creating folders | `Added` | E |
+| Yes | either | D = E | Nothing | `Unchanged` | E |
+| Yes | Yes | D = M | Overwrite: the template changed and the player didn't touch the file | `Updated` | E |
+| Yes | Yes | otherwise | Leave it: the player edited it | `Divergent` | M, unchanged |
+| Yes | No | otherwise | Leave it: origin unknown | `Divergent` | none |
+
+- Paths may contain `/` or the platform separator. Convert `/` to `Path.DirectorySeparatorChar` for disk access only.
+- Compare and write raw bytes.
+- Write the manifest at the end of every call. It holds only files in the current embedded set: a file dropped from the template stays on disk and is no longer tracked.
+- A template file the player deleted comes back on the next export.
+- A divergent file is reported on every call until its content matches the embedded version, which makes it tracked and up to date again.
+
+### Acceptance
+
+Each row starts from an empty folder.
+
+| Steps | Expected |
+|---|---|
+| Sync `CLAUDE.md`, `.claude/commands/foo.md`, `canon/INDEX.md` | `Added` 3, `Updated` 0, no divergent; files and manifest exist |
+| Sync v1, then v2 | Second: `Updated` 1; disk has v2 |
+| Sync v1 twice | Second: `Unchanged` 1, `Added` 0, `Updated` 0 |
+| Sync v1, player edits, sync v2 | `Divergent` is exactly `CLAUDE.md`, `Updated` 0, edit kept; the same again on a third sync |
+| As above, then the player writes v2 by hand, sync v2 | No divergent, `Unchanged` 1 |
+| Sync v1, delete the file, sync v1 | `Added` 1, file restored |
+| Sync one file, then the same file and a new one | `Added` 1 |
+| File on disk without a manifest, different content, sync | `Divergent`, not touched |
+| File on disk without a manifest, same content, sync, then sync v2 | First `Unchanged` 1; second `Updated` 1 |
+| Manifest is `{ this is not json`, disk v1, sync another version | No exception; disk still v1 |
+
+## `CityRename`
+
+Moves a city's folder when the player renames the city in the game. [04](04-export-system.md#city-rename) covers what happens with the outcome.
+
+```csharp
+public enum CityRenameOutcome { NotARename, Migrated, MoveFailed, TargetExists }
+
+public struct CityRenameResult
+{
+    public CityRenameOutcome Outcome;
+    public Exception Error;          // set only for MoveFailed
+}
+
+public static class CityRename
+{
+    public static CityRenameResult MigrateIfRenamed(
+        string previousDir, string dir, string cityName, bool isSaveLoadEdge);
+}
+```
+
+`previousDir` is where the last export of this game run went (null on the first); `dir` is where the current one will go.
+
+1. `NotARename` if any of these holds:
+   - `isSaveLoadEdge`. A different folder right after a load means a different save, and moving would put one city's story under another's name. Real renames happen between exports with no load in between.
+   - `previousDir` is null or empty, or no longer exists.
+   - `previousDir` equals `dir`, ignoring case.
+   - `cityName` is null or whitespace. That is a placeholder, not a new name.
+2. `TargetExists` if `dir` exists. Neither folder is touched: a warning is better than destroying a folder of story content.
+3. Otherwise `Directory.Move(previousDir, dir)`: `Migrated`, or `MoveFailed` with the exception.
+
+### Acceptance
+
+| Situation | Outcome |
+|---|---|
+| `harrow` exists, city is now `New Harrow`, mid-session | `Migrated`; `harrow` is gone and its files are in `new-harrow` |
+| `harrow` and `oxford` exist, city is now `Oxford`, mid-session | `TargetExists`; both keep their own content |
+| `harrow` exists, `oxford` doesn't, save-load edge | `NotARename`; `harrow` stays and `oxford` isn't created |
+| Same folder in different case | `NotARename` |
+| `previousDir` null or empty | `NotARename` |
+| `previousDir` doesn't exist | `NotARename`; `dir` isn't created |
+| City name null, empty or spaces | `NotARename`; the folder stays |
+
+## `SessionStub`
+
+Starts a storytelling session when a save is loaded, if the player opted in. The agent treats an open session file as "a session is in progress".
+
+```csharp
+public static class SessionStub
+{
+    // File name of the stub written, or null when a session is already open.
+    public static string EnsureOpen(string cityDir, DateTime today, Action<string> warn = null);
+}
+```
+
+1. Create `<cityDir>/sessions` if needed.
+2. Go through its files matching `S*-*.md` (top level only). For each:
+   - If the name starts with a capital `S` and the text between it and the first `-` is an integer, it counts toward the highest session number.
+   - Read the file. If `FrontmatterHasEndedRealDate` is false, a session is open. If it can't be read, call `warn` and treat it as closed.
+3. If any session is open, return null and write nothing.
+4. Otherwise write `S<NN>-<yyyy-MM-dd>-open.md`, with the next number (at least two digits, starting at 01) and the date from `today`, and return the file name.
+
+Content, with `\n` line endings and the number unpadded:
+
+```
+---
+session: 1
+real_date: 2026-07-12
+in_world_window: TBD
+---
+
+(Session in progress — populated by /session-end.)
+```
+
+There is one newline after the last line.
+
+### Acceptance
+
+With `today` = 2026-07-12:
+
+| `sessions/` contains | Result |
+|---|---|
+| Nothing, or the folder is missing | `S01-2026-07-12-open.md` with exactly the content above, which reads back as open |
+| `S02-…`, `S07-…`, `S03-…`, all closed | `S08-2026-07-12-open.md` |
+| `S01-…` closed, `S02-2026-06-20-open.md` open | null; still two files |
+| The stub from an earlier call | null |
+| `README.md`, `notes-S99.md` | `S01-2026-07-12-open.md` |
+
+## `CityPointers`
+
+Finds the files whose names the agent can't know in advance, for `clock.json`. Never throws: anything missing or unreadable gives null or false.
+
+```csharp
+public static class CityPointers
+{
+    public static string ResolveLatestSnapshot(string cityDir);
+    public static string ResolveOpenSession(string cityDir);
+    public static bool ResolveBootstrapped(string cityDir);
+}
+```
+
+Paths are relative to the city folder, with forward slashes, because the agent uses them from there. A null or empty `cityDir` gives null, null and false.
+
+**`ResolveLatestSnapshot`**: among `snapshots/snapshot-*.json`, the one with the highest sort key, as `snapshots/<name>`. The key is the number after the first `-` in the name (without extension), parsed as a `long`; if it doesn't parse, the file's last write time in unix seconds. Compare as numbers, not text. For equal keys keep the first one the file system lists. No files: null.
+
+**`ResolveOpenSession`**: looks at **the most recent session only**, which is the agent's own rule.
+
+1. Among `sessions/S*-*.md` (top level only, so not `sessions/archive/`), consider names whose text between the first character and the first `-` is a non-empty integer that fits an `int`.
+2. Take the highest number; for equal numbers, the ordinally greater name.
+3. Return `sessions/<name>`, or null if that file has a non-empty `ended_real_date`, can't be read, or doesn't exist.
+
+**`ResolveBootstrapped`**: `bootstrapped` in `settings.json` as a boolean. A missing file, missing or null value, or invalid JSON is false. Other types convert as `JToken.Value<bool?>()` does: `"true"` and `1` are true, and text that isn't a boolean is false.
+
+### Acceptance
+
+| Folder contains | Call | Result |
+|---|---|---|
+| No `snapshots/`, or an empty one | `ResolveLatestSnapshot` | null |
+| `snapshot-999999999.json`, `snapshot-1779300000.json`, `snapshot-1779200000.json` | | `snapshots/snapshot-1779300000.json` |
+| `snapshot-1779300000.json`, `notes.txt`, `snapshot-backup.json.bak` | | `snapshots/snapshot-1779300000.json` |
+| `snapshot-copy.json` only | | `snapshots/snapshot-copy.json` |
+| No `sessions/` | `ResolveOpenSession` | null |
+| `S07-2026-07-12-open.md`, open | | `sessions/S07-2026-07-12-open.md` |
+| The same with an empty `ended_real_date:` | | `sessions/S07-2026-07-12-open.md` |
+| `S07-…` closed | | null |
+| `S05-…` open, `S07-…` closed | | null |
+| `S09-…` closed, `S10-2026-07-12-open.md` open | | `sessions/S10-2026-07-12-open.md` |
+| `S07-2026-07-12-open.md` open, `Some-notes.md` | | `sessions/S07-2026-07-12-open.md` |
+| `archive/S99-2026-01.md` open, `S07-…` closed | | null |
+| No `settings.json`; or `{ "secrets_visibility": "hidden" }`; or `{ "bootstrapped": false }`; or `{ not json` | `ResolveBootstrapped` | false |
+| `{ "bootstrapped": true }` | | true |
+
+## Known issues
+
+- **The two open-session checks disagree.** `SessionStub` is blocked by any open session, `CityPointers` looks only at the newest. If an old session was never closed (`S05` open, `S07` closed), `clock.json` reports no open session, but the auto-start setting never starts one either.
+- **`SessionStub` also checks files that aren't sessions.** Any `S*-*.md` without `ended_real_date`, such as `Some-notes.md`, counts as an open session and blocks auto-start. `CityPointers` skips such files.
+- **`GetFrontmatterField` doesn't need the block to come first.** It uses the first two `---` anywhere, so a file with no frontmatter but two horizontal rules is read as if the text between them were frontmatter. A value containing `---` ends the block early.
