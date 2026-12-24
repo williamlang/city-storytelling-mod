@@ -261,6 +261,8 @@ Adds a top-level **`politics`** block, populated from [ruzbeh0's Elections mod](
 }
 ```
 
+`election_concluded` is reported once per election, and its `election` is the date of the election that concluded. `winner_index` and `winner_name` are `null` when the result came and went between two exports. A runoff being called is not a concluded election; the runoff's own result is reported when it comes.
+
 A candidate's `age_band` / `education` / `work` / `wealth` are decoded to the same labels the player sees in the candidate panel (mirroring the mod's `ElectionCandidateProfileUtility`): age is a band (Adult/Elderly, not a year count), `work` is a coarse Working/Non-working/Student reading, `wealth` is the household band (Struggling → Wealthy). `color` is `#rrggbb` from the party's editable color, `null` when unset.
 
 ## v0.12 — trade flows + labor detail, via the InfoLoom peer mod (#31)

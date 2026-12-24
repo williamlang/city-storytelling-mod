@@ -278,6 +278,7 @@ namespace CityStoryMod.Storyteller
                 MayorPartyIndex = mayorPartyIndex,
                 ElectionYear = FieldInt(s, "electionYear"),
                 ElectionMonth = FieldInt(s, "electionMonth"),
+                RunoffActive = FieldBool(s, "runoffActive"),
                 WinnerIndex = winnerIndex,
                 WinnerName = winnerIndex >= 0 ? Name(CallEntity(s, "GetCandidate", winnerIndex)) : null,
             };

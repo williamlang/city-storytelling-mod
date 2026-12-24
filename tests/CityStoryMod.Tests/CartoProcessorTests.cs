@@ -1271,7 +1271,7 @@ namespace CityStoryMod.Tests
         [InlineData("Brentwood Grill", "Property", "Building", 0, 8, CartoProcessor.BuildingClass.Commercial)]
         [InlineData("Miller Place", "Property", "Building", 6, 0, CartoProcessor.BuildingClass.Residential)]
         [InlineData("Bishop Tower", "Property", "Building", 6, 0, CartoProcessor.BuildingClass.Residential)]
-        [InlineData("Newmarket Terrace", "Property", "Building", 6, 0, CartoProcessor.BuildingClass.Residential)]
+        [InlineData("Haymarket Terrace", "Property", "Building", 6, 0, CartoProcessor.BuildingClass.Residential)]
         [InlineData("Jasmine Court", "Property", "Building", 6, 0, CartoProcessor.BuildingClass.Residential)]
         [InlineData("EU Low Rent", "Property", "Building", 0, 0, CartoProcessor.BuildingClass.Residential)]
         [InlineData("Student Dormitory", "Property", "Building", 0, 0, CartoProcessor.BuildingClass.Residential)]

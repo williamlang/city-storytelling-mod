@@ -13,13 +13,11 @@ using Game.Areas;
 using Game.Buildings;
 using Game.Citizens;
 using Game.City;
-using Game.Common;
 using Game.Companies;
 using Game.Modding;
 using Game.Prefabs;
 using Game.SceneFlow;
 using Game.Simulation;
-using Game.Tools;
 using Game.UI;
 using Newtonsoft.Json;
 using Unity.Collections;
@@ -52,7 +50,6 @@ namespace CityStoryMod.Systems.Collectors
         bool TryGetResidentHousehold(Entity c, out Entity household)
         {
             household = Entity.Null;
-            if (IsRemoved(c)) return false;
             if (!_city.TryGet<Citizen>(c, out var citizen)) return false;
             if ((citizen.m_State & (CitizenFlags.Tourist | CitizenFlags.Commuter | CitizenFlags.MovingAwayReachOC)) != 0) return false;
             if (!EntityManager.HasComponent<HouseholdMember>(c)) return false;
@@ -62,12 +59,6 @@ namespace CityStoryMod.Systems.Collectors
             if (IsDead(c)) return false;
             household = hh;
             return true;
-        }
-
-        // On its way out of the world, or a tool preview.
-        bool IsRemoved(Entity c)
-        {
-            return EntityManager.HasComponent<Deleted>(c) || EntityManager.HasComponent<Temp>(c);
         }
 
         bool IsDead(Entity c)
@@ -120,7 +111,6 @@ namespace CityStoryMod.Systems.Collectors
             for (int i = 0; i < chunks.Length; i++)
             {
                 var chunk = chunks[i];
-                if (chunk.Has<Deleted>() || chunk.Has<Temp>()) continue;
 
                 var citizens = chunk.GetNativeArray(ref citizenType);
                 for (int j = 0; j < citizens.Length; j++)
@@ -362,7 +352,7 @@ namespace CityStoryMod.Systems.Collectors
                 var c = entities[i];
                 if (!_city.TryGet<Citizen>(c, out var citizen)) continue;
                 if ((citizen.m_State & CitizenFlags.Tourist) == 0) continue;
-                if (IsDead(c) || IsRemoved(c)) continue;
+                if (IsDead(c)) continue;
 
                 cityTotal++;
 

@@ -29,7 +29,7 @@ Zone types, used by `city.zones`, `district_zones`, `diff` and `noise_sources[].
 | Key | Type | Null or empty when |
 |---|---|---|
 | `schema_version` | string, `"0.13"` | never |
-| `mod_version` | string, the mod's four-part assembly version, e.g. `"0.5.0.0"` | never |
+| `mod_version` | string, the mod's four-part assembly version, e.g. `"0.8.0.0"` | never |
 | `snapshot_id` | string, `"snapshot-<unix>"`, equal to the filename stem | never |
 | `session_id` | string, `"session-<unix>"`, fixed when the mod loads, so one value per game launch | never |
 | `session_started_at_utc` | string, time | never |
@@ -306,7 +306,7 @@ The agent uses `trade` and `labor` only when `"infoloom"` is in the city's `sett
 ```json
 {
   "schema_version": "0.13",
-  "mod_version": "0.5.0.0",
+  "mod_version": "0.8.0.0",
   "snapshot_id": "snapshot-1796344251",
   "session_id": "session-1796330996",
   "session_started_at_utc": "2026-12-03T20:49:56Z",
@@ -314,7 +314,7 @@ The agent uses `trade` and `labor` only when `"infoloom"` is in the city's `sett
   "captured_at_ingame": "2031-09-10",
   "mods": {
     "loaded": [
-      { "id": "CityStoryMod", "name": "CityStoryMod", "version": "0.5.0.0" },
+      { "id": "CityStoryMod", "name": "CityStoryMod", "version": "0.8.0.0" },
       { "id": "Elections", "name": "Elections", "version": "1.0.0.0" },
       { "id": "InfoLoomTwo", "name": "InfoLoomTwo", "version": "1.22.1.0" }
     ]
@@ -505,5 +505,4 @@ The agent uses `trade` and `labor` only when `"infoloom"` is in the city's `sett
 
 ## Known issues
 
-- **`mod_version` lags the release.** It is the assembly version from the project file (0.5.0.0), not the published version (0.8.0).
-- **Dates use the machine's culture.** The format strings are applied without an invariant culture, so a system with a non-Gregorian calendar or a `.` time separator would emit different text.
+None known.

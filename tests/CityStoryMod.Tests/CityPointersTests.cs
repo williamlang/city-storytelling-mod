@@ -210,6 +210,16 @@ namespace CityStoryMod.Tests
                 CityPointers.ResolveBootstrapped(_cityDir).Should().BeFalse();
             }
 
+            [Theory]
+            [InlineData(@"{ ""bootstrapped"": ""true"" }", true)]
+            [InlineData(@"{ ""bootstrapped"": 1 }", false)]
+            [InlineData(@"{ ""bootstrapped"": {} }", false)]
+            public void follows_the_same_rule_as_the_panel_for_other_types(string json, bool expected)
+            {
+                Write("settings.json", json);
+                CityPointers.ResolveBootstrapped(_cityDir).Should().Be(expected);
+            }
+
             [Fact]
             public void is_false_for_unparseable_json_rather_than_throwing()
             {

@@ -55,7 +55,7 @@ All read-only.
 
 | Query | All | Any | None |
 |---|---|---|---|
-| `Citizens` | `Game.Citizens.Citizen` | | |
+| `Citizens` | `Game.Citizens.Citizen` | | `Deleted`, `Temp` |
 | `Districts` | `Game.Areas.District` | | `Deleted`, `Temp` |
 | `Buildings` | `Game.Buildings.Building` | | `Deleted`, `Temp`, `PrefabData` |
 | `NamedBuildings` | `Game.Buildings.Building` | `Game.UI.CustomName`, `Game.City.CityServiceUpkeep`, `Game.Buildings.ExtractorProperty` | `Deleted`, `Temp`, `PrefabData` |
@@ -67,6 +67,7 @@ All read-only.
 
 Why:
 
+- Every query leaves out `Deleted` (on its way out of the world) and `Temp` (a tool preview), so no collector has to check for them.
 - `NamedBuildings` accepts three markers because the game can leave `CustomName` off a new civic building for a while after construction.
 - `Schools` and `ServiceBuildings` exclude outside connections because the game puts `School` and `SchoolData` on neighbouring towns' commute-out universities (about 10,000 seats). Without the exclusion the city appears to have schools it never built.
 - Several game type names exist twice (`Game.Buildings.School` and `Game.Prefabs.School`, `Game.Objects.OutsideConnection`, `Game.Net.OutsideConnection` and `Game.Prefabs.OutsideConnection`). The full names above matter.
@@ -115,7 +116,7 @@ Names come from `NameSystem.GetRenderedLabelName(Entity)` everywhere. It returns
 6. `CollectCitizensSample(districts, seed)`, with the current UTC unix seconds as an int for the seed.
 7. `ReadChurnStats`, `ReadSocialStats`, `ReadBudgetStats`, `LoadedModsCollector.Collect`.
 8. `ElectionsBridge.TryRead`, `InfoLoomBridge.TryRead`.
-9. Snapshot id from the current UTC unix seconds; `SnapshotDiff.Advance` with this export's `SnapshotFacts`.
+9. Snapshot id from the current UTC unix seconds; `SnapshotDiff.CompareToBaseline` with this export's `SnapshotFacts`. The caller sets the baseline once the file is written ([04](04-export-system.md)).
 10. Build the snapshot object and serialize it with `Formatting.Indented`.
 
 The result also carries the id, city name, total citizens and the two list counts, for the caller's folder handling and log line. `ExportDiagnostics.RunOnce()` and `MapMetadataReader.LogOnce()` run before step 1.
@@ -289,10 +290,6 @@ sealed class CitizenCollector
 **Dead.** Has `HealthProblem` with `HealthProblemFlags.Dead` in `m_Flags`.
 
 **Home building** of a household: `Game.Buildings.PropertyRenter.m_Property` if that entity exists, else `HomelessHousehold.m_TempHome` if that exists, else none.
-
-### Removed citizens
-
-`Citizens` itself does not exclude `Deleted` and `Temp`, so the collector does: demographics skips whole chunks that carry either, the living-resident rule rejects such entities, and so does the tourist count.
 
 ### Demographics
 

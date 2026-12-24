@@ -106,7 +106,7 @@ Fields:
 - Color: `#` plus six lower-case hex digits of `rgb & 0xFFFFFF`; null when the value is 0.
 - Names: null for `Entity.Null`.
 
-`Diffable`: `Present = true`, `Stage`, `MayorName`, `MayorPartyIndex`, `ElectionYear`, `ElectionMonth`, `WinnerIndex` (-1 when unset), `WinnerName`, from the same values.
+`Diffable`: `Present = true`, `Stage`, `MayorName`, `MayorPartyIndex`, `ElectionYear`, `ElectionMonth`, `RunoffActive`, `WinnerIndex` (-1 when unset), `WinnerName`, from the same values.
 
 Known enum values: `ElectionCampaignStage` is `None`, `CandidatesSelected`, `PollReleased`, `Voting`. `ElectionLegislationType` is `VoterIdentification`, `PropertyOwnerBallotNotification`, `YouthCivicRegistration`, `NeighborhoodAccessVoting`, `ContinuityOfGovernance`.
 

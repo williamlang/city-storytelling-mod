@@ -80,7 +80,7 @@ In this order:
 
    | Label | Condition |
    |---|---|
-   | `save-load` | The save-load edge |
+   | `save-load` | The save-load edge. After a failed first export the next one, whatever triggers it, still carries this label (`LastExportedCityDir` is null), so the session stub and a new city's first map aren't skipped |
    | `hotkey` | `Input.GetKeyDown(KeyCode.E)` with either Ctrl and either Shift held |
    | `interval` | `IntervalMinutes > 0` and at least that many minutes since the last export |
 
@@ -121,11 +121,11 @@ Regular exports never trigger Carto: it is synchronous, bound to the main thread
 
 ### Building the snapshot
 
-The schema version constant is `"0.12"`. Values are collected first and then serialized as one object with `Formatting.Indented`. Top-level keys, in order:
+The schema version constant is `"0.13"`. Values are collected first and then serialized as one object with `Formatting.Indented`. Top-level keys, in order:
 
 | Key | Source |
 |---|---|
-| `schema_version` | `"0.12"` |
+| `schema_version` | `"0.13"` |
 | `mod_version` | Version of the mod assembly |
 | `snapshot_id` | `snapshot-<unix seconds, UTC>` |
 | `session_id`, `session_started_at_utc` | `Mod.SessionId`, `Mod.SessionStartedAtUtc` |

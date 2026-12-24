@@ -348,7 +348,7 @@ Paths are relative to the city folder, with forward slashes, because the agent u
 
 **`ResolveOpenSession`**: `sessions/<name>` when [`NewestSession.Find`](#sessionstub) says the newest session is open, otherwise null.
 
-**`ResolveBootstrapped`**: `bootstrapped` in `settings.json` as a boolean. A missing file, missing or null value, or invalid JSON is false. Other types convert as `JToken.Value<bool?>()` does: `"true"` and `1` are true, and text that isn't a boolean is false.
+**`ResolveBootstrapped`**: `CitySettings.IsBootstrapped(CitySettings.Read(cityDir))` ([16](16-panel-bridge.md)), so the pointer and the panel agree: only `true` or `"true"` counts, and a missing file or invalid JSON is false.
 
 ### Acceptance
 

@@ -349,7 +349,7 @@ Endpoints only, because the game's road graph is made of edges that end at junct
    | `business`, `retail`, `commercial` | `shop(s)`, `workshop(s)`; `store(s)`, also with `book` or `drug` in front; `market(s)`, also with `super`, `hyper` or `mini` in front | `Commercial` |
    | `industr`, `warehouse`, `composite`, `refinery`, `quarry`, `forestry` | `factory`, `factories`, `products`, `plant(s)`, `mine(s)`, `farm(s)`, `farming`, `farmland`; `mill(s)`, also with `saw`, `steel`, `paper` or `wind` in front | `Industrial` |
 
-   The short words turn up inside unrelated names: `rent` in Brentwood, `mill` in Miller, `market` in Newmarket. The long ones only ever mean the use, and matching them anywhere also catches asset names that run words together.
+   The short words turn up inside unrelated names: `rent` in Brentwood, `mill` in Miller, `market` in Haymarket. The long ones only ever mean the use, and matching them anywhere also catches asset names that run words together.
 
 6. `resident > 0`: `Residential`. Else `employee > 0`: `Commercial`. Else `Other`.
 
@@ -776,7 +776,7 @@ Water summaries, through `TryProcessWater` on a synthetic `Depth.tif`:
 | `Oil Field`, `Property`, `Extractor`, 0, 20 | `Industrial` |
 | `Oil Rig 02`, `Extractor`, `Building`, 0, 0 | `Industrial` |
 | `Brentwood Grill`, `Property`, `Building`, 0, 8 | `Commercial` |
-| `Miller Place`, `Newmarket Terrace` or `Jasmine Court`, `Property`, `Building`, 6, 0 | `Residential` |
+| `Miller Place`, `Haymarket Terrace` or `Jasmine Court`, `Property`, `Building`, 6, 0 | `Residential` |
 | `Valley Sawmill`, `Property`, `Building`, 0, 0 | `Industrial` |
 | `Hayloft Steakhouse`, `Property`, `Building`, 0, 14, `Office` | `Office` |
 | `Hayloft Steakhouse`, `Property`, `Building`, 20, 5, `Commercial, Residential` | `Commercial` |

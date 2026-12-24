@@ -97,7 +97,11 @@ namespace CityStoryMod.Systems
         protected override void OnCreate()
         {
             base.OnCreate();
-            EntityQuery citizens = GetEntityQuery(ComponentType.ReadOnly<Citizen>());
+            EntityQuery citizens = GetEntityQuery(new EntityQueryDesc
+            {
+                All = new[] { ComponentType.ReadOnly<Citizen>() },
+                None = new[] { ComponentType.ReadOnly<Deleted>(), ComponentType.ReadOnly<Temp>() },
+            });
             EntityQuery districts = GetEntityQuery(new EntityQueryDesc
             {
                 All = new[] { ComponentType.ReadOnly<District>() },
@@ -323,7 +327,10 @@ namespace CityStoryMod.Systems
 
             if (hotkey || intervalElapsed || saveLoadTransition)
             {
-                string trigger = saveLoadTransition ? "save-load"
+                // The first export of a load is the save-load one even when it
+                // took a second attempt: it opens the session and requests a new
+                // city's first map.
+                string trigger = Mod.LastExportedCityDir == null ? "save-load"
                     : (hotkey ? "hotkey" : "interval");
                 // Before the attempt, so one that throws uses up the interval
                 // too. Otherwise it would be retried every tick, and each

@@ -25,6 +25,7 @@ namespace CityStoryMod.Systems
         public void ShowAlert(string message);         // ExportSystem, CartoExportRunner
         public void NotifySaveLoadEdge();              // ExportSystem: save-load edge
         public void SetCartoExporting(bool exporting); // CartoExportRunner
+        public void CartoExportFinished(bool success); // CartoExportRunner; ends the export and publishes cartoResult
     }
 
     public partial class CameraNavSystem : GameSystemBase

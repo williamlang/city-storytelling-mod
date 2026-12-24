@@ -1,6 +1,5 @@
 using System;
 using System.IO;
-using Newtonsoft.Json.Linq;
 
 namespace CityStoryMod.Storyteller
 {
@@ -15,7 +14,7 @@ namespace CityStoryMod.Storyteller
     // Both are cheap for the mod to answer (it writes them), so it publishes
     // them in clock.json and the two listing round-trips disappear.
     //
-    // Deliberately pure .NET + Newtonsoft — no Unity, no Game.dll — so the
+    // Deliberately pure .NET — no Unity, no Game.dll — so the
     // net48 test project can link it (see CLAUDE.md → Testing). Every resolver
     // is best-effort: anything unreadable comes back null/false rather than
     // throwing into the clock heartbeat.
@@ -76,18 +75,9 @@ namespace CityStoryMod.Storyteller
         // settings.json's `bootstrapped` flag — true once /new-city has run.
         // Published so an opener doesn't have to read settings.json just to
         // know whether the city has been founded. Missing file / missing flag /
-        // unparseable JSON all read as false, matching the panel's own check.
-        public static bool ResolveBootstrapped(string cityDir)
-        {
-            if (string.IsNullOrEmpty(cityDir)) return false;
-            try
-            {
-                string path = Path.Combine(cityDir, "settings.json");
-                if (!File.Exists(path)) return false;
-                var settings = JObject.Parse(File.ReadAllText(path));
-                return settings["bootstrapped"]?.Value<bool?>() ?? false;
-            }
-            catch (Exception) { return false; }
-        }
+        // unparseable JSON all read as false. CitySettings has the rule, which
+        // the panel shares.
+        public static bool ResolveBootstrapped(string cityDir) =>
+            CitySettings.IsBootstrapped(CitySettings.Read(cityDir));
     }
 }

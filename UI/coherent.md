@@ -165,6 +165,7 @@ Cohtml's native `radio`, `checkbox`, `dropdown`/`<select>`, `list`, and `slider`
 - **Adjacent string children in a Fragment can render out of order** — collapse adjacent strings into one before handing them to React (see `MarkdownLite.renderInline`'s collapse pass).
 - **Pointer Events / `setPointerCapture` are unreliable** — use mouse events (`mousedown`/`mousemove`/`mouseup`) and attach the move/up listeners at the document/window level for the drag's lifetime. Pattern in `useDrag.ts`, `useResize.ts`, `ScrollIndicator.tsx`.
 - **`react-markdown` (remark/micromark) fails to load and takes the whole bundle down** — the UI fails to register at all. Hence the hand-rolled `MarkdownLite`.
+- **Avoid `\p{…}` in regexes.** It depends on the Unicode data V8 was built with, and nothing in the game's own UI uses it, so there is no sign that it works here. A pattern the engine rejects is a syntax error that stops the whole bundle from loading. Use explicit ranges (`\u00c0-\u1fff`). Lookbehind, optional chaining and `??` are fine; the game's UI uses them.
 
 ## CDP
 

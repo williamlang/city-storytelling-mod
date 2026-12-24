@@ -14,7 +14,8 @@ The entry point: `public class Mod : IMod` (`Game.Modding`). It holds the state 
 public static readonly ILog Log;                          // LogManager.GetLogger("CityStoryMod").SetShowsErrorsInUI(true)
 public static Settings Settings { get; private set; }
 public static StorytellerDispatcher Storyteller { get; private set; }
-public static string LastExportedCityDir { get; set; }    // absolute path; null until the first export of this game run
+public static readonly LoadedCity City;                  // which loaded game this is; see 05
+public static string LastExportedCityDir => City.Dir;    // absolute path; null after every load until an export succeeds
 public static string SessionId { get; private set; }      // "session-<unix seconds>"
 public static DateTime SessionStartedAtUtc { get; private set; }
 
@@ -23,7 +24,7 @@ public void OnDispose();
 ```
 
 - `SetShowsErrorsInUI(true)` means every `Log.Error` opens an error dialog in the game. Use `Error` only for things the player should see and `Warn` for the rest.
-- `LastExportedCityDir` is the "current city" for the whole mod. `ExportSystem` is the only writer. Everything that needs the city folder reads it and does nothing when it is null.
+- `LastExportedCityDir` is the "current city" for the whole mod. `ExportSystem` drives `City` ([04](04-export-system.md), [05](05-city-folder.md)). Everything that needs the city folder reads `LastExportedCityDir` and does nothing when it is null. It never names the city that was loaded before.
 - `SessionId` is set once per game launch, so the agent can group snapshots by play session without guessing from time gaps. It has nothing to do with the storyteller's `sessions/` files.
 
 ### `OnLoad`, in order
