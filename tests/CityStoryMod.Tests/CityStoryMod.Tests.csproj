@@ -48,6 +48,7 @@
     <Compile Include="..\..\Systems\ActiveEventsCadence.cs" Link="LinkedSources\ActiveEventsCadence.cs" />
     <Compile Include="..\..\SessionStub.cs" Link="LinkedSources\SessionStub.cs" />
     <Compile Include="..\..\CityRename.cs" Link="LinkedSources\CityRename.cs" />
+    <Compile Include="..\..\LoadedCity.cs" Link="LinkedSources\LoadedCity.cs" />
     <Compile Include="..\..\Storyteller\AnthropicPromptCache.cs" Link="LinkedSources\AnthropicPromptCache.cs" />
     <Compile Include="..\..\Snapshot\*.cs" Link="LinkedSources\Snapshot\%(Filename)%(Extension)" />
     <Compile Include="..\..\Systems\Collectors\BudgetBlock.cs" Link="LinkedSources\BudgetBlock.cs" />

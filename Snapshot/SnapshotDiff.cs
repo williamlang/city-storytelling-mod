@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 
 namespace CityStoryMod.Snapshot
 {
@@ -66,25 +67,30 @@ namespace CityStoryMod.Snapshot
     // that gathers the facts.
     public sealed class SnapshotDiff
     {
-        SnapshotFacts _previous;
+        SnapshotFacts _baseline;
 
-        // Returns the diff of `current` against the previous call's facts —
-        // null on the first call, when there is nothing to compare against —
-        // and makes `current` the baseline for the next call.
-        public object Advance(SnapshotFacts current)
+        // Returns the diff of `current` against the baseline, or null when
+        // there is none to compare against. Leaves the baseline alone.
+        public object CompareToBaseline(SnapshotFacts current)
         {
-            object diff = _previous != null ? Compute(_previous, current) : null;
-            _previous = current;
-            return diff;
+            return _baseline != null ? Compute(_baseline, current) : null;
         }
 
-        // Drops the baseline, so the next Advance returns null. Called when a
+        // Makes `written` what the next export is compared to. Call only once
+        // its snapshot file is on disk: the diff names the baseline by id, and
+        // changes since a snapshot nobody can read would be lost.
+        public void SetBaseline(SnapshotFacts written)
+        {
+            _baseline = written;
+        }
+
+        // Drops the baseline, so the next export has no diff. Called when a
         // save is loaded: the loaded world is a different city, or the same
         // city at another point in time, and a comparison across that edge
         // would report the whole difference as demolition and construction.
         public void Reset()
         {
-            _previous = null;
+            _baseline = null;
         }
 
         public static object Compute(SnapshotFacts previous, SnapshotFacts current)
@@ -202,7 +208,7 @@ namespace CityStoryMod.Snapshot
             return new
             {
                 since_snapshot_id = previous.SnapshotId,
-                since_captured_at_ingame = previous.IngameDate.ToString("yyyy-MM-dd"),
+                since_captured_at_ingame = previous.IngameDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
                 ingame_days_elapsed = ingameDaysElapsed,
                 zones_delta = zonesDelta,
                 district_zone_deltas = districtZoneDeltas,
@@ -240,20 +246,46 @@ namespace CityStoryMod.Snapshot
                     incumbent_party_held = cur.MayorPartyIndex == prev.MayorPartyIndex && !string.IsNullOrEmpty(prev.MayorName),
                 };
 
-            // Concluded election: a winner index appeared, or the election
-            // year advanced (a new cycle's result certified).
-            bool winnerAppeared = cur.WinnerIndex >= 0 && cur.WinnerIndex != prev.WinnerIndex;
-            bool cycleAdvanced = cur.ElectionYear > prev.ElectionYear && prev.ElectionYear > 0;
-            if (winnerAppeared || cycleAdvanced)
+            // Concluded election, reported once. Either its result is there now
+            // and wasn't before, or the schedule has moved on to a later year
+            // without us ever seeing the result: Elections clears the winner
+            // when it schedules the next campaign, so exports far apart can miss
+            // it. In that case it is the previous election that concluded, and
+            // who won it is unknown. A runoff also moves the date, but settles
+            // nothing.
+            bool sameElection = cur.ElectionYear == prev.ElectionYear && cur.ElectionMonth == prev.ElectionMonth;
+            if (HasResult(cur))
+            {
+                if (!HasResult(prev) || !sameElection)
+                    changes["election_concluded"] = new
+                    {
+                        winner_index = (int?)cur.WinnerIndex,
+                        winner_name = cur.WinnerName,
+                        election = ElectionDate(cur),
+                    };
+            }
+            else if (!HasResult(prev) && !cur.RunoffActive
+                && prev.ElectionYear > 0 && cur.ElectionYear > prev.ElectionYear)
+            {
                 changes["election_concluded"] = new
                 {
-                    winner_index = cur.WinnerIndex >= 0 ? (int?)cur.WinnerIndex : null,
-                    winner_name = cur.WinnerName,
-                    election = cur.ElectionYear > 0 ? $"{cur.ElectionYear:D4}-{Math.Max(1, cur.ElectionMonth):D2}" : null,
+                    winner_index = (int?)null,
+                    winner_name = (string)null,
+                    election = ElectionDate(prev),
                 };
+            }
 
             return changes.Count > 0 ? changes : null;
         }
+
+        // Elections sets the winner index an hour before it announces the
+        // results, from the votes counted so far. It is final once the stage
+        // has left Voting.
+        static bool HasResult(PoliticsSummary p) => p.WinnerIndex >= 0 && p.Stage != "Voting";
+
+        static string ElectionDate(PoliticsSummary p) => p.ElectionYear > 0
+            ? string.Format(CultureInfo.InvariantCulture, "{0:D4}-{1:D2}", p.ElectionYear, Math.Max(1, p.ElectionMonth))
+            : null;
 
         // Generic added/removed/renamed diff for the simple id+name entity classes.
         static (List<object> added, List<object> removed, List<object> changed) DiffNameRefs(

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using CityStoryMod.Storyteller;
 using FluentAssertions;
 using Xunit;
 
@@ -94,8 +95,51 @@ namespace CityStoryMod.Tests
             Directory.CreateDirectory(Path.Combine(_cityDir, "sessions"));
             File.WriteAllText(SessionPath("README.md"), "no frontmatter here");
             File.WriteAllText(SessionPath("notes-S99.md"), "no frontmatter here");
+            File.WriteAllText(SessionPath("Some-notes.md"), "no frontmatter here");
 
             EnsureOpen().Should().Be("S01-2026-07-12-open.md");
+        }
+
+        [Fact]
+        public void an_older_session_that_was_never_closed_does_not_block_a_new_one()
+        {
+            Session("S05-2026-06-01-open.md", closed: false);
+            Session("S07-2026-06-20.md", closed: true);
+
+            EnsureOpen().Should().Be("S08-2026-07-12-open.md");
+        }
+
+        [Fact]
+        public void it_agrees_with_the_open_session_pointer()
+        {
+            Session("S05-2026-06-01-open.md", closed: false);
+            Session("S07-2026-06-20.md", closed: true);
+            CityPointers.ResolveOpenSession(_cityDir).Should().BeNull();
+
+            string stub = EnsureOpen();
+
+            CityPointers.ResolveOpenSession(_cityDir).Should().Be("sessions/" + stub);
+            EnsureOpen().Should().BeNull();
+        }
+
+        [Fact]
+        public void a_session_that_cannot_be_read_is_reported_and_counts_as_closed()
+        {
+            Session("S07-2026-06-20-open.md", closed: false);
+
+            using (new FileStream(SessionPath("S07-2026-06-20-open.md"), FileMode.Open, FileAccess.Read, FileShare.None))
+                EnsureOpen().Should().Be("S08-2026-07-12-open.md");
+
+            _warnings.Should().ContainSingle().Which.Should().Contain("S07-2026-06-20-open.md");
+        }
+
+        [Fact]
+        public void the_date_ignores_the_calendar_of_the_current_culture()
+        {
+            using (new CultureScope("th-TH"))
+                EnsureOpen().Should().Be("S01-2026-07-12-open.md");
+
+            File.ReadAllText(SessionPath("S01-2026-07-12-open.md")).Should().Contain("real_date: 2026-07-12\n");
         }
     }
 
@@ -132,7 +176,7 @@ namespace CityStoryMod.Tests
         {
             string previous = ExistingCity("harrow");
 
-            CityRenameResult result = CityRename.MigrateIfRenamed(previous, Dir("new-harrow"), "New Harrow", isSaveLoadEdge: false);
+            CityRenameResult result = CityRename.MigrateIfRenamed(previous, Dir("new-harrow"), "New Harrow");
 
             result.Outcome.Should().Be(CityRenameOutcome.Migrated);
             Directory.Exists(previous).Should().BeFalse();
@@ -145,7 +189,7 @@ namespace CityStoryMod.Tests
             string previous = ExistingCity("harrow", "harrow canon");
             ExistingCity("oxford", "oxford canon");
 
-            CityRenameResult result = CityRename.MigrateIfRenamed(previous, Dir("oxford"), "Oxford", isSaveLoadEdge: false);
+            CityRenameResult result = CityRename.MigrateIfRenamed(previous, Dir("oxford"), "Oxford");
 
             result.Outcome.Should().Be(CityRenameOutcome.TargetExists);
             File.ReadAllText(Path.Combine(previous, "canon", "city.md")).Should().Be("harrow canon");
@@ -153,23 +197,11 @@ namespace CityStoryMod.Tests
         }
 
         [Fact]
-        public void a_different_city_on_a_save_load_edge_is_a_different_save_not_a_rename()
-        {
-            string previous = ExistingCity("harrow");
-
-            CityRenameResult result = CityRename.MigrateIfRenamed(previous, Dir("oxford"), "Oxford", isSaveLoadEdge: true);
-
-            result.Outcome.Should().Be(CityRenameOutcome.NotARename);
-            Directory.Exists(previous).Should().BeTrue();
-            Directory.Exists(Dir("oxford")).Should().BeFalse();
-        }
-
-        [Fact]
         public void the_same_folder_is_not_a_rename_even_if_the_casing_differs()
         {
             string previous = ExistingCity("harrow");
 
-            CityRename.MigrateIfRenamed(previous, previous.ToUpperInvariant(), "Harrow", isSaveLoadEdge: false)
+            CityRename.MigrateIfRenamed(previous, previous.ToUpperInvariant(), "Harrow")
                 .Outcome.Should().Be(CityRenameOutcome.NotARename);
         }
 
@@ -178,14 +210,14 @@ namespace CityStoryMod.Tests
         [InlineData("")]
         public void the_first_export_of_a_run_has_nothing_to_migrate(string previousDir)
         {
-            CityRename.MigrateIfRenamed(previousDir, Dir("harrow"), "Harrow", isSaveLoadEdge: false)
+            CityRename.MigrateIfRenamed(previousDir, Dir("harrow"), "Harrow")
                 .Outcome.Should().Be(CityRenameOutcome.NotARename);
         }
 
         [Fact]
         public void a_previous_folder_that_is_gone_is_not_migrated()
         {
-            CityRename.MigrateIfRenamed(Dir("vanished"), Dir("harrow"), "Harrow", isSaveLoadEdge: false)
+            CityRename.MigrateIfRenamed(Dir("vanished"), Dir("harrow"), "Harrow")
                 .Outcome.Should().Be(CityRenameOutcome.NotARename);
 
             Directory.Exists(Dir("harrow")).Should().BeFalse();
@@ -199,10 +231,163 @@ namespace CityStoryMod.Tests
         {
             string previous = ExistingCity("harrow");
 
-            CityRename.MigrateIfRenamed(previous, Dir("_unnamed"), cityName, isSaveLoadEdge: false)
+            CityRename.MigrateIfRenamed(previous, Dir("_unnamed"), cityName)
                 .Outcome.Should().Be(CityRenameOutcome.NotARename);
 
             Directory.Exists(previous).Should().BeTrue();
+        }
+    }
+
+    // Which save is loaded, and which folder it may touch. A mistake here moves
+    // or overwrites another city's story.
+    public class LoadedCityTests : IDisposable
+    {
+        readonly string _root;
+        readonly LoadedCity _city = new LoadedCity();
+
+        public LoadedCityTests()
+        {
+            _root = Path.Combine(Path.GetTempPath(), "csm-loaded-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(_root);
+        }
+
+        public void Dispose()
+        {
+            try { Directory.Delete(_root, recursive: true); } catch { }
+        }
+
+        // ---- helpers ----
+
+        string Dir(string slug) => Path.Combine(_root, slug);
+
+        // What an export does with the folder, up to writing the snapshot.
+        CityRenameOutcome Export(string slug, string cityName, bool fails = false)
+        {
+            CityRenameOutcome outcome = _city.FollowRename(Dir(slug), cityName).Outcome;
+            if (fails) return outcome;
+            Directory.CreateDirectory(Dir(slug));
+            _city.Exported(Dir(slug));
+            return outcome;
+        }
+
+        void LoadSave()
+        {
+            _city.LoadStarted();
+            _city.LoadFinished();
+            _city.Tick(ready: true).Should().Be(CityTick.JustLoaded);
+        }
+
+        // ---- the save-load edge ----
+
+        [Fact]
+        public void a_city_is_just_loaded_on_its_first_tick_only()
+        {
+            _city.Tick(ready: false).Should().Be(CityTick.NoCity);
+            _city.Tick(ready: true).Should().Be(CityTick.JustLoaded);
+            _city.Tick(ready: true).Should().Be(CityTick.Running);
+        }
+
+        [Fact]
+        public void coming_back_from_the_main_menu_is_a_load()
+        {
+            LoadSave();
+            _city.Tick(ready: false);
+
+            _city.Tick(ready: true).Should().Be(CityTick.JustLoaded);
+        }
+
+        [Fact]
+        public void loading_a_save_from_inside_a_game_is_a_load_although_a_city_is_always_ready()
+        {
+            LoadSave();
+            _city.Tick(ready: true).Should().Be(CityTick.Running);
+
+            _city.LoadStarted();
+            // Still the old city's world, but already the new city's name.
+            _city.Tick(ready: true).Should().Be(CityTick.NoCity);
+            _city.LoadFinished();
+
+            _city.Tick(ready: true).Should().Be(CityTick.JustLoaded);
+            _city.Tick(ready: true).Should().Be(CityTick.Running);
+        }
+
+        [Fact]
+        public void a_load_that_starts_and_finishes_between_two_ticks_is_noticed()
+        {
+            LoadSave();
+            _city.LoadStarted();
+            _city.LoadFinished();
+
+            _city.Tick(ready: true).Should().Be(CityTick.JustLoaded);
+        }
+
+        // ---- the folder ----
+
+        [Fact]
+        public void the_folder_is_unknown_until_an_export_of_this_load_succeeds()
+        {
+            LoadSave();
+            Export("harrow", "Harrow");
+            _city.Dir.Should().Be(Dir("harrow"));
+
+            LoadSave();
+            _city.Dir.Should().BeNull();
+
+            Export("oxford", "Oxford", fails: true);
+            _city.Dir.Should().BeNull();
+
+            Export("oxford", "Oxford");
+            _city.Dir.Should().Be(Dir("oxford"));
+        }
+
+        [Fact]
+        public void a_failed_first_export_does_not_make_the_next_one_a_rename_of_the_previous_city()
+        {
+            LoadSave();
+            Export("harrow", "Harrow");
+            LoadSave();
+            Export("oxford", "Oxford", fails: true);
+            Export("oxford", "Oxford", fails: true);
+
+            Export("oxford", "Oxford").Should().Be(CityRenameOutcome.NotARename);
+
+            Directory.Exists(Dir("harrow")).Should().BeTrue();
+        }
+
+        [Fact]
+        public void a_rename_between_two_exports_of_one_load_moves_the_folder()
+        {
+            LoadSave();
+            Export("harrow", "Harrow");
+
+            Export("new-harrow", "New Harrow").Should().Be(CityRenameOutcome.Migrated);
+
+            Directory.Exists(Dir("harrow")).Should().BeFalse();
+            _city.Dir.Should().Be(Dir("new-harrow"));
+        }
+
+        [Fact]
+        public void the_folder_follows_a_rename_even_if_the_export_then_fails()
+        {
+            LoadSave();
+            Export("harrow", "Harrow");
+
+            Export("new-harrow", "New Harrow", fails: true).Should().Be(CityRenameOutcome.Migrated);
+
+            _city.Dir.Should().Be(Dir("new-harrow"));
+        }
+
+        [Fact]
+        public void the_folder_stays_known_in_the_main_menu()
+        {
+            LoadSave();
+            Export("harrow", "Harrow");
+
+            _city.LoadStarted();
+            _city.LoadFinished();
+            _city.Tick(ready: false);
+
+            _city.Dir.Should().Be(Dir("harrow"));
         }
     }
 }

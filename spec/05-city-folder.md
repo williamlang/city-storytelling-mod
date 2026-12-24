@@ -1,8 +1,8 @@
 # 05 — City folder
 
-Covers `TextUtils.cs`, `PathUtils.cs`, `TemplateScaffolder.cs`, `CityRename.cs`, `SessionStub.cs` (repo root, namespace `CityStoryMod`), `Storyteller/CityPointers.cs` and `Storyteller/OpenEvents.cs` (namespace `CityStoryMod.Storyteller`).
+Covers `TextUtils.cs`, `PathUtils.cs`, `TemplateScaffolder.cs`, `CityRename.cs`, `LoadedCity.cs`, `SessionStub.cs` (repo root, namespace `CityStoryMod`), `Storyteller/CityPointers.cs` and `Storyteller/OpenEvents.cs` (namespace `CityStoryMod.Storyteller`).
 
-All seven are plain C# with no game references. The test project links them ([02](02-build-and-packaging.md#test-project)), so they must stay that way: only the .NET Framework and, for `TemplateScaffolder` and `CityPointers`, Newtonsoft.Json. Where one of them needs to log, the caller passes an `Action<string>`.
+All eight are plain C# with no game references. The test project links them ([02](02-build-and-packaging.md#test-project)), so they must stay that way: only the .NET Framework and, for `TemplateScaffolder` and `CityPointers`, Newtonsoft.Json. Where one of them needs to log, the caller passes an `Action<string>`.
 
 Used by [04](04-export-system.md), [11](11-carto-processor.md) (`Slugify`), [14](14-llm-providers.md) (`FindExecutable`) and [16](16-panel-bridge.md) (`GetFrontmatterField`).
 
@@ -188,7 +188,7 @@ Each row starts from an empty folder.
 
 ## `CityRename`
 
-Moves a city's folder when the player renames the city in the game. [04](04-export-system.md#city-rename) covers what happens with the outcome.
+Moves a city's folder when the player renames the city in the game. Called through [`LoadedCity`](#loadedcity), which knows whether the previous folder is this city's. [04](04-export-system.md#city-rename) covers what happens with the outcome.
 
 ```csharp
 public enum CityRenameOutcome { NotARename, Migrated, MoveFailed, TargetExists }
@@ -202,14 +202,13 @@ public struct CityRenameResult
 public static class CityRename
 {
     public static CityRenameResult MigrateIfRenamed(
-        string previousDir, string dir, string cityName, bool isSaveLoadEdge);
+        string previousDir, string dir, string cityName);
 }
 ```
 
-`previousDir` is where the last export of this game run went (null on the first); `dir` is where the current one will go.
+`previousDir` is where the last export of this loaded game went (null on the first after a load); `dir` is where the current one will go. Never pass the folder of a city that was loaded before: it would be moved to the new city's name.
 
 1. `NotARename` if any of these holds:
-   - `isSaveLoadEdge`. A different folder right after a load means a different save, and moving would put one city's story under another's name. Real renames happen between exports with no load in between.
    - `previousDir` is null or empty, or no longer exists.
    - `previousDir` equals `dir`, ignoring case.
    - `cityName` is null or whitespace. That is a placeholder, not a new name.
@@ -220,13 +219,52 @@ public static class CityRename
 
 | Situation | Outcome |
 |---|---|
-| `harrow` exists, city is now `New Harrow`, mid-session | `Migrated`; `harrow` is gone and its files are in `new-harrow` |
-| `harrow` and `oxford` exist, city is now `Oxford`, mid-session | `TargetExists`; both keep their own content |
-| `harrow` exists, `oxford` doesn't, save-load edge | `NotARename`; `harrow` stays and `oxford` isn't created |
+| `harrow` exists, city is now `New Harrow` | `Migrated`; `harrow` is gone and its files are in `new-harrow` |
+| `harrow` and `oxford` exist, city is now `Oxford` | `TargetExists`; both keep their own content |
 | Same folder in different case | `NotARename` |
 | `previousDir` null or empty | `NotARename` |
 | `previousDir` doesn't exist | `NotARename`; `dir` isn't created |
 | City name null, empty or spaces | `NotARename`; the folder stays |
+
+## `LoadedCity`
+
+Tracks which loaded game the mod is looking at and which folder belongs to it. One instance, `Mod.City`; `Mod.LastExportedCityDir` is its `Dir`.
+
+```csharp
+public enum CityTick { NoCity, JustLoaded, Running }
+
+public sealed class LoadedCity
+{
+    public string Dir { get; }              // null until an export of this load succeeded
+    public void LoadStarted();              // the game is about to replace the world
+    public void LoadFinished();             // the new world is there
+    public CityTick Tick(bool ready);       // once per tick
+    public CityRenameResult FollowRename(string dir, string cityName);
+    public void Exported(string dir);
+}
+```
+
+- `Tick` returns `NoCity` while `ready` is false or a load is in progress. The first tick after that returns `JustLoaded` and sets `Dir` to null; the following ones return `Running`. `LoadStarted` also ends the current run of ticks, so a load that starts and finishes between two ticks still gives `JustLoaded`.
+- `FollowRename` is `CityRename.MigrateIfRenamed(Dir, dir, cityName)`. On `Migrated` it also sets `Dir` to `dir`, so a failure later in the same export doesn't leave it naming a folder that is gone.
+- `Exported` sets `Dir`.
+
+**`Dir` never names the folder of a city loaded before.** Only an export can tell which folder a loaded save uses, so until one has succeeded the answer is null, "no city yet", which every reader has to handle. If the old folder stood in for it, the next export would see a different folder and take it for a rename, and move the previous city's story to the new city's name.
+
+`Dir` survives leaving to the main menu, so the story folder can still be opened from Options there.
+
+### Acceptance
+
+"Load" is `LoadStarted`, `LoadFinished`, `Tick(true)`.
+
+| Sequence | Expected |
+|---|---|
+| `Tick(false)`, `Tick(true)`, `Tick(true)` | `NoCity`, `JustLoaded`, `Running` |
+| Load, `Tick(false)`, `Tick(true)` | the last is `JustLoaded` |
+| Load, `Tick(true)`, `LoadStarted`, `Tick(true)`, `LoadFinished`, `Tick(true)` | `Running`, then `NoCity`, then `JustLoaded` |
+| Export to `harrow`, load, export to `oxford` fails | `Dir` is null after the load and after the failure |
+| The same, then the next export to `oxford` | `NotARename`; `harrow` stays; `Dir` is `oxford` |
+| Export to `harrow`, then to `new-harrow` with no load between | `Migrated`; `Dir` is `new-harrow`, even if that export then fails |
+| Export to `harrow`, `LoadStarted`, `LoadFinished`, `Tick(false)` | `Dir` is still `harrow` |
 
 ## `SessionStub`
 
@@ -235,17 +273,32 @@ Starts a storytelling session when a save is loaded, if the player opted in. The
 ```csharp
 public static class SessionStub
 {
-    // File name of the stub written, or null when a session is already open.
+    // File name of the stub written, or null when the newest session is open.
     public static string EnsureOpen(string cityDir, DateTime today, Action<string> warn = null);
+}
+
+public struct NewestSession
+{
+    public string FileName;   // null when there are no sessions
+    public int Number;        // 0 when there are no sessions
+    public bool IsOpen;
+    public static NewestSession Find(string sessionsDir, Action<string> warn = null);
 }
 ```
 
+`NewestSession.Find` is the one rule for which session is current, shared with [`CityPointers`](#citypointers) and the same as the agent's own:
+
+1. Among the files directly in the folder (so not `sessions/archive/`), consider names matching `^S([0-9]+)-.*\.md$`, ignoring case, whose number fits an `int`. Anything else, such as `Some-notes.md`, isn't a session.
+2. Take the highest number; for equal numbers, the ordinally greater name. Read only that file.
+3. It is open unless `FrontmatterHasEndedRealDate`. If it can't be read, call `warn` and count it as closed. An older session that was never closed is history and changes nothing.
+
+It throws when the folder can't be listed.
+
+`EnsureOpen`:
+
 1. Create `<cityDir>/sessions` if needed.
-2. Go through its files matching `S*-*.md` (top level only). For each:
-   - If the name starts with a capital `S` and the text between it and the first `-` is an integer, it counts toward the highest session number.
-   - Read the file. If `FrontmatterHasEndedRealDate` is false, a session is open. If it can't be read, call `warn` and treat it as closed.
-3. If any session is open, return null and write nothing.
-4. Otherwise write `S<NN>-<yyyy-MM-dd>-open.md`, with the next number (at least two digits, starting at 01) and the date from `today`, and return the file name.
+2. If the newest session is open, return null and write nothing.
+3. Otherwise write `S<NN>-<yyyy-MM-dd>-open.md`, with the next number (at least two digits, starting at 01) and the date from `today` in the invariant culture, and return the file name.
 
 Content, with `\n` line endings and the number unpadded:
 
@@ -271,7 +324,10 @@ With `today` = 2026-07-12:
 | `S02-…`, `S07-…`, `S03-…`, all closed | `S08-2026-07-12-open.md` |
 | `S01-…` closed, `S02-2026-06-20-open.md` open | null; still two files |
 | The stub from an earlier call | null |
-| `README.md`, `notes-S99.md` | `S01-2026-07-12-open.md` |
+| `S05-…` open, `S07-…` closed | `S08-2026-07-12-open.md` |
+| `S07-…` open but locked by another program | `S08-2026-07-12-open.md`, one warning naming the file |
+| `README.md`, `notes-S99.md`, `Some-notes.md` | `S01-2026-07-12-open.md` |
+| Nothing, current culture `th-TH` (Buddhist calendar) | `S01-2026-07-12-open.md` |
 
 ## `CityPointers`
 
@@ -290,11 +346,7 @@ Paths are relative to the city folder, with forward slashes, because the agent u
 
 **`ResolveLatestSnapshot`**: among `snapshots/snapshot-*.json`, the one with the highest sort key, as `snapshots/<name>`. The key is the number after the first `-` in the name (without extension), parsed as a `long`; if it doesn't parse, the file's last write time in unix seconds. Compare as numbers, not text. For equal keys keep the first one the file system lists. No files: null.
 
-**`ResolveOpenSession`**: looks at **the most recent session only**, which is the agent's own rule.
-
-1. Among `sessions/S*-*.md` (top level only, so not `sessions/archive/`), consider names whose text between the first character and the first `-` is a non-empty integer that fits an `int`.
-2. Take the highest number; for equal numbers, the ordinally greater name.
-3. Return `sessions/<name>`, or null if that file has a non-empty `ended_real_date`, can't be read, or doesn't exist.
+**`ResolveOpenSession`**: `sessions/<name>` when [`NewestSession.Find`](#sessionstub) says the newest session is open, otherwise null.
 
 **`ResolveBootstrapped`**: `bootstrapped` in `settings.json` as a boolean. A missing file, missing or null value, or invalid JSON is false. Other types convert as `JToken.Value<bool?>()` does: `"true"` and `1` are true, and text that isn't a boolean is false.
 
@@ -340,8 +392,3 @@ The one reader for open events. The panel's inbox ([16](16-panel-bridge.md)) and
 5. Sort by `Deadline` (ordinal), empty ones last. Equal deadlines keep file order, so use a stable sort.
 
 Acceptance: `status: "open"`, `'open'`, `Open` and `open  # note` all count; `resolved`, a missing status and `status: open` in the body don't. A title `Route #9 closes` comes back whole. A `title` or `status` nested under `options` doesn't shadow the top-level one. Frontmatter longer than 4 KB is read. Deadlines `(none)`, `2026-09-01`, `2026-04-01`, `2026-09-01`, `(none)` in files `a`–`e` give `c, b, d, a, e`.
-
-## Known issues
-
-- **The two open-session checks disagree.** `SessionStub` is blocked by any open session, `CityPointers` looks only at the newest. If an old session was never closed (`S05` open, `S07` closed), `clock.json` reports no open session, but the auto-start setting never starts one either.
-- **`SessionStub` also checks files that aren't sessions.** Any `S*-*.md` without `ended_real_date`, such as `Some-notes.md`, counts as an open session and blocks auto-start. `CityPointers` skips such files.

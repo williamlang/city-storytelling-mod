@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Reflection;
@@ -92,13 +93,6 @@ namespace CityStoryMod.Systems
         // the previous city's snapshot.
         string _latestSnapshotRel;
         string _latestSnapshotCityDir;
-
-        // Save-load transition detection. Flips true the first tick OnUpdate sees
-        // inGame+cityReady; flips back to false on any tick where the gate fails
-        // (main menu, loading screen, editor). The false→true edge is what we
-        // treat as "save was just loaded" — forces an export, and (if the setting
-        // is on) writes an open sessions/ stub.
-        bool _inGameLastTick;
 
         protected override void OnCreate()
         {
@@ -238,6 +232,23 @@ namespace CityStoryMod.Systems
             _log.Info("ExportSystem created.");
         }
 
+        // The game raises these around every load, including one started from
+        // inside a running game, which the in-game gate in OnUpdate can't see:
+        // the game mode stays Game and the City entity is replaced within one
+        // tick. In between, the old city is still in the ECS but the city name
+        // is already the new one's, so nothing may be exported.
+        protected override void OnGamePreload(Colossal.Serialization.Entities.Purpose purpose, GameMode mode)
+        {
+            base.OnGamePreload(purpose, mode);
+            Mod.City.LoadStarted();
+        }
+
+        protected override void OnGameLoaded(Colossal.Serialization.Entities.Context serializationContext)
+        {
+            base.OnGameLoaded(serializationContext);
+            Mod.City.LoadFinished();
+        }
+
         protected override void OnUpdate()
         {
             if (!_firstTickLogged)
@@ -250,11 +261,6 @@ namespace CityStoryMod.Systems
             // null check) and decoupled from the export gates below.
             Mod.Storyteller?.Tick();
 
-            // Drain any Carto export deferred from the previous tick. The deferral
-            // gives Coherent UI one frame to paint the cartoExporting indicator
-            // before this synchronous call blocks the main thread.
-            _carto.DrainPending();
-
             var settings = Mod.Settings;
             if (settings == null) return;
 
@@ -263,22 +269,32 @@ namespace CityStoryMod.Systems
             // editor mode), ECS state isn't safe to read and can crash the game.
             bool inGame = GameManager.instance != null && GameManager.instance.gameMode == GameMode.Game;
             bool cityReady = _citySystem != null && _citySystem.City != Entity.Null;
-            if (!inGame || !cityReady)
+            CityTick city = Mod.City.Tick(inGame && cityReady);
+
+            // Drain any Carto export deferred from the previous tick. The deferral
+            // gives Coherent UI one frame to paint the cartoExporting indicator
+            // before this synchronous call blocks the main thread. Carto exports
+            // whatever city is in the ECS, so a request must not outlive the city
+            // it was made for: it would write another city's map into this one's
+            // folder, or read a world that is being torn down.
+            if (city == CityTick.Running) _carto.DrainPending();
+            else _carto.CancelPending();
+
+            if (city == CityTick.NoCity)
             {
                 // Hold the interval timers at "now" so the first auto-export and
                 // first map refresh after load fire ~IntervalMinutes later
                 // instead of immediately.
                 _lastExportUtc = DateTime.UtcNow;
                 _lastMapRefreshUtc = DateTime.UtcNow;
-                _inGameLastTick = false;
                 return;
             }
 
-            // false → true edge on the in-game gate. Treated as a save-load (also
-            // covers a fresh new city or returning from the main menu). Forces an
-            // export this tick so the snapshot reflects freshly-loaded state.
-            bool saveLoadTransition = !_inGameLastTick;
-            _inGameLastTick = true;
+            // First tick of a loaded save (also covers a fresh new city). Forces
+            // an export this tick so the snapshot reflects freshly-loaded state.
+            // LoadedCity has just dropped the previous city's folder, so until an
+            // export succeeds nothing below knows a folder to touch.
+            bool saveLoadTransition = city == CityTick.JustLoaded;
 
             // Clear the Ghostwriter chat history on the save-load edge. A
             // fresh save (or a new city) is a different city's context — the
@@ -289,8 +305,8 @@ namespace CityStoryMod.Systems
                 _promptUI?.ClearChatHistory("save-load edge");
                 // Re-arm the quickstart signal: a still-un-bootstrapped city
                 // loaded this edge gets its flash/banner back even if dismissed
-                // last session. The recompute reads settings.json after Export
-                // sets LastExportedCityDir below.
+                // last session. The recompute reads settings.json once Export
+                // has set LastExportedCityDir.
                 _promptUI?.NotifySaveLoadEdge();
                 // The diff baseline belongs to whatever was loaded before this
                 // edge. Drop it so this load's first snapshot carries no diff
@@ -307,12 +323,15 @@ namespace CityStoryMod.Systems
 
             if (hotkey || intervalElapsed || saveLoadTransition)
             {
+                string trigger = saveLoadTransition ? "save-load"
+                    : (hotkey ? "hotkey" : "interval");
+                // Before the attempt, so one that throws uses up the interval
+                // too. Otherwise it would be retried every tick, and each
+                // failure is an error dialog in the player's face.
+                _lastExportUtc = DateTime.UtcNow;
                 try
                 {
-                    string trigger = saveLoadTransition ? "save-load"
-                        : (hotkey ? "hotkey" : "interval");
                     Export(triggeredBy: trigger);
-                    _lastExportUtc = DateTime.UtcNow;
                     // Refresh clock.json now rather than waiting up to
                     // ClockWriteIntervalSec, so its `latest_snapshot` pointer
                     // (#45) names the file we just wrote from the moment it
@@ -322,12 +341,15 @@ namespace CityStoryMod.Systems
                 catch (Exception ex)
                 {
                     _log.Error(ex, "Export failed.");
+                    string next = settings.IntervalMinutes > 0 ? $"in {settings.IntervalMinutes}m" : "on the hotkey only";
+                    _log.Info($"Export ({trigger}) failed; next attempt {next}. City folder in use: {Mod.LastExportedCityDir ?? "(none until an export of this load succeeds)"}");
                 }
             }
 
             // In-world clock heartbeat — see ClockWriteIntervalSec. Placed after
             // the export so a save-load tick has already pointed
-            // Mod.LastExportedCityDir at the current city before we write.
+            // Mod.LastExportedCityDir at the current city before we write. If that
+            // export failed there is no folder, and all three calls do nothing.
             if ((DateTime.UtcNow - _lastClockWriteUtc).TotalSeconds >= ClockWriteIntervalSec)
             {
                 _lastClockWriteUtc = DateTime.UtcNow;
@@ -381,9 +403,9 @@ namespace CityStoryMod.Systems
                 DateTime now = CurrentIngameDate();
                 var payload = new
                 {
-                    in_world_date = now.ToString("yyyy-MM-dd"),
-                    in_world_datetime = now.ToString("yyyy-MM-ddTHH:mm:ss"),
-                    updated_at_utc = DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ"),
+                    in_world_date = now.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+                    in_world_datetime = now.ToString("yyyy-MM-ddTHH:mm:ss", CultureInfo.InvariantCulture),
+                    updated_at_utc = DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture),
                     // Instance pointers (#45). The storyteller reads clock.json
                     // first on every opener; carrying these here saves it the
                     // two directory-listing round-trips it would otherwise
@@ -439,6 +461,7 @@ namespace CityStoryMod.Systems
             public int CitizensTotal;
             public int OutsideConnections;
             public int WaterSources;
+            public SnapshotFacts Facts;   // the next diff's baseline, once the file is written
         }
 
         void Export(string triggeredBy)
@@ -456,7 +479,7 @@ namespace CityStoryMod.Systems
             string citySlug = TextUtils.Slugify(snapshot.CityName) ?? "_unnamed";
             string dir = Path.Combine(EnvPath.kUserDataPath, "ModsData", nameof(CityStoryMod), citySlug);
 
-            MigrateRenamedCityDir(dir, citySlug, snapshot.CityName, triggeredBy);
+            MigrateRenamedCityDir(dir, citySlug, snapshot.CityName);
 
             // New-city detection: latched BEFORE we create the city dir. The
             // first Carto export that completes leaves <dir>/carto/processed/
@@ -481,19 +504,24 @@ namespace CityStoryMod.Systems
             // open sessions/ stub before writing the snapshot. The agent's
             // open-session "pid" rule picks it up — opening Claude after this
             // lands in a live session without needing /session-start. Skipped if
-            // a prior session is still open (the agent will prompt /session-end).
+            // the newest session is still open (the agent will prompt /session-end).
             if (triggeredBy == "save-load" && Mod.Settings != null && Mod.Settings.AutoSessionStartOnSaveLoad)
             {
                 string stub = SessionStub.EnsureOpen(dir, DateTime.Now, msg => _log.Warn(msg));
                 _log.Info(stub != null
                     ? $"Auto session-start wrote {stub}"
-                    : $"Auto session-start skipped: open session already present in {Path.Combine(dir, "sessions")}");
+                    : $"Auto session-start skipped: the newest session is still open in {Path.Combine(dir, "sessions")}");
             }
 
             string snapshotsDir = Path.Combine(dir, "snapshots");
             Directory.CreateDirectory(snapshotsDir);
             string file = Path.Combine(snapshotsDir, $"{snapshot.Id}.json");
             File.WriteAllText(file, snapshot.Json);
+
+            // Only now: the next diff names this snapshot as the one it is
+            // compared to, so it has to exist on disk. After a failed write the
+            // old baseline stays and the next diff covers the lost export too.
+            _diff.SetBaseline(snapshot.Facts);
 
             // Publish this file as clock.json's `latest_snapshot` (#45). Set
             // only after the write succeeds, so a failed export leaves the
@@ -512,7 +540,7 @@ namespace CityStoryMod.Systems
             if (pruned > 0)
                 _log.Info($"Snapshot cleanup: removed {pruned} snapshot(s) older than {SnapshotRetention.DefaultRetentionDays} days.");
 
-            Mod.LastExportedCityDir = dir;
+            Mod.City.Exported(dir);
 
             _log.Info($"Exported snapshot ({triggeredBy}): citizens_total={snapshot.CitizensTotal}, outside_connections={snapshot.OutsideConnections}, water_sources={snapshot.WaterSources} -> {file}");
 
@@ -547,13 +575,12 @@ namespace CityStoryMod.Systems
             World.GetExistingSystemManaged<ActiveEventsSystem>()?.QueueResolveRun();
         }
 
-        // Reads the live city into one snapshot and serializes it. Also
-        // advances the diff baseline, so call it exactly once per export.
+        // Reads the live city into one snapshot and serializes it.
         BuiltSnapshot BuildSnapshot()
         {
             int citizensTotal = _city.Citizens.CalculateEntityCount();
             string cityName = string.IsNullOrEmpty(_cityConfig.cityName) ? null : _cityConfig.cityName;
-            string ingameDate = CurrentIngameDate().ToString("yyyy-MM-dd");
+            string ingameDate = CurrentIngameDate().ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
 
             object map = _mapMetadata.Read();
             CityStats stats = _cityStats.Read();
@@ -604,12 +631,11 @@ namespace CityStoryMod.Systems
             DateTime currentIngameDate = CurrentIngameDate();
 
             long unixTs = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-            string snapshotId = $"snapshot-{unixTs}";
+            string snapshotId = FormattableString.Invariant($"snapshot-{unixTs}");
 
             // Diff is null on the first snapshot after a save load (no prior to
-            // compare against); populated thereafter. Advance also makes this
-            // export the baseline the next one is compared to.
-            object diff = _diff.Advance(new SnapshotFacts
+            // compare against); populated thereafter.
+            var facts = new SnapshotFacts
             {
                 SnapshotId = snapshotId,
                 IngameDate = currentIngameDate,
@@ -620,7 +646,8 @@ namespace CityStoryMod.Systems
                 OutsideConnections = named.OutsideConnectionRefs,
                 WaterSources = named.WaterSourceRefs,
                 Politics = politicsSummary,
-            });
+            };
+            object diff = _diff.CompareToBaseline(facts);
 
             var snapshot = new
             {
@@ -628,8 +655,8 @@ namespace CityStoryMod.Systems
                 mod_version = typeof(Mod).Assembly.GetName().Version.ToString(),
                 snapshot_id = snapshotId,
                 session_id = Mod.SessionId,
-                session_started_at_utc = Mod.SessionStartedAtUtc.ToString("yyyy-MM-ddTHH:mm:ssZ"),
-                captured_at_utc = DateTimeOffset.UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ"),
+                session_started_at_utc = Mod.SessionStartedAtUtc.ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture),
+                captured_at_utc = DateTimeOffset.UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture),
                 captured_at_ingame = ingameDate,
 
                 // v0.11 (#39) — code mods CS2 reports as enabled. The storyteller
@@ -750,20 +777,20 @@ namespace CityStoryMod.Systems
                 CitizensTotal = citizensTotal,
                 OutsideConnections = named.OutsideConnections.Count,
                 WaterSources = named.WaterSources.Count,
+                Facts = facts,
             };
         }
 
-        // City-rename detection. If the last exported folder for this
-        // session is a different slug than the current one, the player just
-        // renamed their city in-game: move the previous folder forward so
-        // the canon, snapshots, and Carto state follow the rename. CityRename
-        // holds the rules for when that is (and isn't) safe; this method
-        // turns the outcome into log lines and player-facing alerts.
-        void MigrateRenamedCityDir(string dir, string citySlug, string cityName, string triggeredBy)
+        // City-rename detection. If the last export of this loaded game went
+        // to a different slug than the current one, the player just renamed
+        // their city in-game: move the previous folder forward so the canon,
+        // snapshots, and Carto state follow the rename. LoadedCity and
+        // CityRename hold the rules for when that is (and isn't) safe; this
+        // method turns the outcome into log lines and player-facing alerts.
+        void MigrateRenamedCityDir(string dir, string citySlug, string cityName)
         {
             string previousDir = Mod.LastExportedCityDir;
-            CityRenameResult rename = CityRename.MigrateIfRenamed(
-                previousDir, dir, cityName, isSaveLoadEdge: triggeredBy == "save-load");
+            CityRenameResult rename = Mod.City.FollowRename(dir, cityName);
 
             switch (rename.Outcome)
             {

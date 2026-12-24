@@ -5,8 +5,7 @@ namespace CityStoryMod
 {
     public enum CityRenameOutcome
     {
-        // Nothing to do: same folder as last export, no previous folder, or a
-        // different save was loaded.
+        // Nothing to do: same folder as last export, or no previous folder.
         NotARename,
 
         // The previous folder was moved to the new name.
@@ -31,26 +30,21 @@ namespace CityStoryMod
     // strand its canon, snapshots and Carto state under the old name.
     public static class CityRename
     {
-        // previousDir is the folder the last export of this CS2 run wrote to
-        // (null on the first export); dir is where the current one will go.
-        //
-        // A different folder on a save-load edge means the player loaded a
-        // DIFFERENT save, not that they renamed this one — migrating then
-        // would move the previous city's folder onto the new save's name.
-        // In-game renames only happen mid-session, where no save-load edge
-        // fires between exports. An empty city name is a placeholder, never a
-        // rename.
+        // previousDir is the folder the last export of this loaded game wrote
+        // to (null on the first export after a load); dir is where the current
+        // one will go. Never pass the folder of a city that was loaded before:
+        // it would be moved to the new city's name. LoadedCity guarantees that.
+        // An empty city name is a placeholder, never a rename.
         //
         // The folder is only moved when the target doesn't exist. If it does,
         // both are left alone: better to surprise the player with a warning
         // than silently destroy a folder's worth of canon.
         public static CityRenameResult MigrateIfRenamed(
-            string previousDir, string dir, string cityName, bool isSaveLoadEdge)
+            string previousDir, string dir, string cityName)
         {
             bool sameDir = !string.IsNullOrEmpty(previousDir)
                            && string.Equals(previousDir, dir, StringComparison.OrdinalIgnoreCase);
-            if (isSaveLoadEdge
-                || sameDir
+            if (sameDir
                 || string.IsNullOrEmpty(previousDir)
                 || !Directory.Exists(previousDir)
                 || string.IsNullOrWhiteSpace(cityName))

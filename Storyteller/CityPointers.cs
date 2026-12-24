@@ -60,47 +60,17 @@ namespace CityStoryMod.Storyteller
         }
 
         // Relative path of the open session file, or null when the most recent
-        // session is already closed (or there are none).
-        //
-        // Mirrors the agent's own open-session rule exactly: look at the *most
-        // recent* session only (highest SXX), and treat a missing
-        // `ended_real_date:` in its frontmatter as open. Reading just that one
-        // candidate keeps the clock heartbeat to a single small file read
-        // regardless of how long the playthrough has run.
+        // session is already closed (or there are none). See NewestSession for
+        // the rule, which the auto-start stub shares.
         public static string ResolveOpenSession(string cityDir)
         {
             if (string.IsNullOrEmpty(cityDir)) return null;
-            string dir = Path.Combine(cityDir, "sessions");
-            string[] files;
-            try { files = Directory.GetFiles(dir, "S*-*.md"); }
-            catch (Exception) { return null; }
-
-            string best = null;
-            int bestN = int.MinValue;
-            foreach (string path in files)
-            {
-                string name = Path.GetFileName(path);
-                int dash = name.IndexOf('-');
-                if (dash <= 1) continue;
-                if (!int.TryParse(name.Substring(1, dash - 1), out int n)) continue;
-                // Ties (two files claiming the same SXX) resolve by name so the
-                // answer is stable across ticks rather than filesystem order.
-                if (n > bestN || (n == bestN && string.CompareOrdinal(name, best) > 0))
-                {
-                    bestN = n;
-                    best = name;
-                }
-            }
-
-            if (best == null) return null;
             try
             {
-                string content = File.ReadAllText(Path.Combine(dir, best));
-                if (TextUtils.FrontmatterHasEndedRealDate(content)) return null;
+                NewestSession newest = NewestSession.Find(Path.Combine(cityDir, "sessions"));
+                return newest.IsOpen ? "sessions/" + newest.FileName : null;
             }
             catch (Exception) { return null; }
-
-            return "sessions/" + best;
         }
 
         // settings.json's `bootstrapped` flag — true once /new-city has run.

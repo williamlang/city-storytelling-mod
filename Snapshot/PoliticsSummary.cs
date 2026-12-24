@@ -12,6 +12,7 @@ namespace CityStoryMod.Snapshot
         public int MayorPartyIndex;
         public int ElectionYear;
         public int ElectionMonth;
+        public bool RunoffActive;   // no majority: the date is now the runoff's
         public int WinnerIndex;     // victoryPartyWinnerIndex, -1 when unset
         public string WinnerName;
     }

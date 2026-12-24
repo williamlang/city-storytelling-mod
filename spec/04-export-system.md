@@ -68,14 +68,15 @@ Set the export and map-refresh timers to the current UTC time.
 In this order:
 
 1. **Finish storyteller runs.** `Mod.Storyteller?.Tick()`. Every tick, in game or not.
-2. **Run a queued Carto export.** `CartoExportRunner.DrainPending()`. A request queued on one tick runs at the start of the next, which gives the panel a frame to show its "exporting" state before Carto blocks the main thread.
-3. **Stop if `Mod.Settings` is null.**
-4. **In-game gate.** Continue only when `GameManager.instance.gameMode == GameMode.Game` and `CitySystem.City != Entity.Null`. Otherwise set both timers to now, clear the in-game latch and return. Reading ECS state in the main menu, a loading screen or the editor can crash the game. Holding the timers makes the first interval export come a full interval after loading.
-5. **Save-load edge.** True when the previous tick failed the gate and this one passes. It covers loading a save, starting a new city and returning from the main menu. The game has no usable save-loaded event: `GameManager.onGameSaveLoad` is declared but never raised. On the edge:
+2. **Stop if `Mod.Settings` is null.**
+3. **Which city is this?** `Mod.City.Tick(ready)` ([05](05-city-folder.md#loadedcity)), where `ready` means `GameManager.instance.gameMode == GameMode.Game` and `CitySystem.City != Entity.Null`. The answer is `NoCity`, `JustLoaded` or `Running`.
+4. **Run or drop a queued Carto export.** `CartoExportRunner.DrainPending()` when `Running`, otherwise `CancelPending()`: Carto exports whatever city is in the ECS, so a request must not outlive the city it was made for. A request queued on one tick runs on the next, which gives the panel a frame to show its "exporting" state before Carto blocks the main thread.
+5. **In-game gate.** On `NoCity`, set both timers to now and return. Reading ECS state in the main menu, during a load or in the editor can crash the game. Holding the timers makes the first interval export come a full interval after loading.
+6. **Save-load edge.** `JustLoaded`: the first tick of a loaded save or a new city. `Mod.LastExportedCityDir` is null from here until an export succeeds. On the edge:
    - `ClearChatHistory("save-load edge")`: the conversation was about a different city or state.
    - `NotifySaveLoadEdge()`: brings back the quickstart prompt for an unfounded city.
    - Reset the diff baseline, so the first snapshot after a load has no `diff`.
-6. **Export if triggered.** Any of these triggers one export. The label is the first that applies, in this order:
+7. **Export if triggered.** Any of these triggers one export. The label is the first that applies, in this order:
 
    | Label | Condition |
    |---|---|
@@ -83,27 +84,36 @@ In this order:
    | `hotkey` | `Input.GetKeyDown(KeyCode.E)` with either Ctrl and either Shift held |
    | `interval` | `IntervalMinutes > 0` and at least that many minutes since the last export |
 
-   Call `Export(label)`, set the export timer to now, and write `clock.json` straight away so it names the new snapshot. An exception anywhere in this step is caught and logged as an error `Export failed.`; the timer is then not advanced.
-7. **Heartbeat.** When 10 seconds have passed since the last heartbeat: write `clock.json`, process naming requests, process chirp requests. This comes after the export so that on a save-load tick `LastExportedCityDir` already points at the new city.
-8. **Map auto-refresh.** When `MapRefreshEnabled`, `MapRefreshMinutes > 0` and that many minutes have passed since the last refresh: set the timer to now, then `RequestCartoExport(automatic: true)`. The timer advances even if the request is ignored.
+   Set the export timer to now, call `Export(label)`, and write `clock.json` straight away so it names the new snapshot. An exception anywhere in this step is caught and logged as an error `Export failed.`, followed by an info line with the trigger, when the next attempt is due and which city folder is in use. The timer is set first so that a failed export uses up the interval like a successful one: every failure is an error dialog, and retrying each tick would bury the player in them.
+8. **Heartbeat.** When 10 seconds have passed since the last heartbeat: write `clock.json`, process naming requests, process chirp requests. This comes after the export so that on a save-load tick `LastExportedCityDir` already points at the new city. If that export failed it is null, and all three do nothing.
+9. **Map auto-refresh.** When `MapRefreshEnabled`, `MapRefreshMinutes > 0` and that many minutes have passed since the last refresh: set the timer to now, then `RequestCartoExport(automatic: true)`. The timer advances even if the request is ignored.
 
 All timers use wall-clock UTC, so they run while the game is paused. The hotkey is Ctrl+Shift+E because F12 is the game's screenshot key.
+
+### Noticing a load
+
+Override two hooks of `GameSystemBase`, which the game calls before and after it replaces the world, for the main menu as well:
+
+- `OnGamePreload`: `Mod.City.LoadStarted()`. The old city is still in the ECS, but `CityConfigurationSystem.cityName` is already the new one's, so an export now would put the old city under the new name.
+- `OnGameLoaded`: `Mod.City.LoadFinished()`. The new city has been read.
+
+The in-game gate alone is not enough. Loading a save from the pause menu, or with quickload, never leaves `GameMode.Game`, and the old City entity is replaced by the new one within one tick, so the gate passes throughout. `GameManager.onGameSaveLoad` is no help: it is raised when saving, not when loading.
 
 ## Export sequence
 
 `Export(string triggeredBy)`. The order matters where noted.
 
 1. One-time diagnostics: `ExportDiagnostics.RunOnce()` and `MapMetadataReader.LogOnce()`. Logging only.
-2. Build the snapshot (next section). This also advances the diff baseline, so do it exactly once per export.
+2. Build the snapshot (next section).
 3. Work out the folder: `<EnvPath.kUserDataPath>\ModsData\CityStoryMod\<slug>`, where the slug is `TextUtils.Slugify(cityName)`, or `_unnamed` when that is null. One city is one folder, whichever save file it came from.
 4. Handle an in-game rename (below).
 5. Latch `isNewCity`: true when `<dir>\carto\processed` does not exist. After the rename step, so a renamed city still counts as known. Tests `processed` and not `carto`, because Carto creates `carto` before doing any work and an export that died would otherwise look finished.
 6. Create the folder and sync the template into it (below).
 7. If the trigger is `save-load` and `AutoSessionStartOnSaveLoad` is on: `SessionStub.EnsureOpen(dir, DateTime.Now, warn)`. Uses local time, because the date is the player's.
 8. Write `snapshots\<snapshot id>.json`, creating `snapshots` if needed.
-9. Remember that file as the latest snapshot for this folder. Only after the write succeeds.
+9. Only after the write succeeds: `SnapshotDiff.SetBaseline(facts)`, and remember that file as the latest snapshot for this folder. The next `diff` names its baseline by id, so that snapshot has to exist. After a failed write the old baseline stays, and the next diff covers the lost export's changes too.
 10. `SnapshotRetention.Prune(snapshotsDir, SnapshotRetention.DefaultRetentionDays, DateTime.UtcNow, warn)`: deletes snapshots older than 7 days.
-11. `Mod.LastExportedCityDir = dir`.
+11. `Mod.City.Exported(dir)`, which sets `Mod.LastExportedCityDir`.
 12. If the trigger is `save-load`, `isNewCity` is true and `CartoBridge.IsAvailable`: `RequestCartoExport(automatic: true)`. The founding prompt needs spatial data. After step 11, because the request uses `LastExportedCityDir`.
 13. `ActiveEventsSystem.QueueResolveRun()`, if that system exists. It decides for itself whether to run.
 
@@ -133,12 +143,12 @@ The schema version constant is `"0.12"`. Values are collected first and then ser
 | `citizens_sample` | `CitizenCollector.CollectCitizensSample(districts, seed)`, seed = current unix seconds as `int` |
 | `district_zones` | `BuildingCollector.CollectDistrictZones(districts)` |
 | `demographics` | `CitizenCollector.CollectDemographics()` |
-| `diff` | `SnapshotDiff.Advance(facts)` |
+| `diff` | `SnapshotDiff.CompareToBaseline(facts)` |
 | `trade` | `InfoLoomBridge.TryRead(World, log)?.Trade`, or `{ imports: [], exports: [] }` |
 | `labor` | The same reading's `Labor`, or null |
 | `services` | `{ education: ServiceCollector.CollectEducation(districts), civic_buildings: ServiceCollector.CollectCivicBuildings(districts) }` |
 
-UTC timestamps use `yyyy-MM-ddTHH:mm:ssZ`. `districts` is one `CityContext.BuildDistrictIndex()` per export.
+UTC timestamps use `yyyy-MM-ddTHH:mm:ssZ`. Format every date and number that goes into a file or a file name with `CultureInfo.InvariantCulture`, here and in `clock.json` and the results files: under a culture with another calendar the agent would read a different year. `districts` is one `CityContext.BuildDistrictIndex()` per export.
 
 `city`, in order: `name` (`CityConfigurationSystem.cityName`, null when empty), `population_hud`, `population_with_move_in`, `citizens_total` (entity count of the `Citizens` query), `money`, `happiness`, `health`, `tourists_current`, `tourists_average`, `attractiveness`, `danger_level`, `milestone_level`, `xp` (all from `CityStatsReader.Read()`), `zones` (`BuildingCollector.CollectZoneCounts()`), `churn`, `social`, `budget` (`CityStatisticsReader.ReadChurnStats()`, `.ReadSocialStats()`, `.ReadBudgetStats()`).
 
@@ -148,7 +158,7 @@ The in-game date is `IngameCalendar.ToDate(timeSystem.year, timeSystem.normalize
 
 ### City rename
 
-A folder is named after its city, so renaming the city in game would strand its content. Call `CityRename.MigrateIfRenamed(Mod.LastExportedCityDir, dir, cityName, isSaveLoadEdge: triggeredBy == "save-load")` ([05](05-city-folder.md)) and act on the outcome:
+A folder is named after its city, so renaming the city in game would strand its content. Call `Mod.City.FollowRename(dir, cityName)` ([05](05-city-folder.md#loadedcity)) and act on the outcome. A rename is only ever inferred between two exports of the same loaded game: a different folder after a load is a different city, and moving it would destroy that city's story.
 
 | Outcome | Action |
 |---|---|
@@ -276,8 +286,4 @@ The cap is by position, so a blank entry among the first six uses up a slot. Ent
 
 ## Known issues
 
-- **A failing export repeats every tick.** The export timer only advances on success. Once an interval has elapsed, an export that throws is retried on each following tick, and each failure is an error the player sees as a dialog.
-- **A failed save-load export can rename the wrong folder.** If the export on the save-load edge throws before step 11, `LastExportedCityDir` still names the previously loaded city. The next export is labelled `interval` or `hotkey`, so the difference in folders looks like an in-game rename. If the new city has no folder yet, the previous city's folder is moved to the new city's name. Until an export succeeds, `clock.json` and the request files also use the previous city's folder.
-- **The diff baseline can run ahead of the files.** It advances while the snapshot is built. If the file write then fails, the next `diff` compares against a snapshot that was never saved.
-- **Dates use the current culture.** The timestamp formats pass no culture. Under one with a different calendar or time separator, `clock.json`, snapshots and session stubs would hold dates the agent can't read. Use `CultureInfo.InvariantCulture` in a rebuild.
 - **Unnamed cities share a folder.** Every city without a name, or whose name has no letters or digits, exports to `_unnamed`.

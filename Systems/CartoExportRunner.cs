@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Reflection;
@@ -63,8 +64,13 @@ namespace CityStoryMod.Systems
         // Queues an export for the next tick. Flips the cartoExporting binding
         // now so Coherent UI paints the indicator on this frame; the
         // synchronous pipeline then runs from DrainPending on the next
-        // OnUpdate. Ignored when Carto isn't installed, no city dir is known
-        // yet, or an export is already queued.
+        // OnUpdate. Refused when Carto isn't installed or no city dir is known
+        // yet, and ignored when an export is already queued.
+        //
+        // The panel hears back through CartoExportFinished: once for every
+        // queued export, and right away when a request the player made is
+        // refused. An ignored one says nothing, since the export already
+        // queued will report. Neither does a skipped automatic request.
         //
         // `automatic` is true for every export the player didn't explicitly
         // ask for (new city, map auto-refresh, slash-command refreshes). Those
@@ -75,13 +81,14 @@ namespace CityStoryMod.Systems
             if (!CartoBridge.IsAvailable)
             {
                 _log.Info("RequestCartoExport: Carto unavailable; ignoring.");
+                if (!automatic) _promptUI?.CartoExportFinished(false);
                 return;
             }
-            if (automatic && !AutomaticExportAllowed()) return;
             string cityDir = Mod.LastExportedCityDir;
             if (string.IsNullOrEmpty(cityDir))
             {
                 _log.Info("RequestCartoExport: no city dir known yet; ignoring.");
+                if (!automatic) _promptUI?.CartoExportFinished(false);
                 return;
             }
             if (_pendingCartoDir != null)
@@ -89,18 +96,34 @@ namespace CityStoryMod.Systems
                 _log.Info("RequestCartoExport: export already pending; ignoring (deferred slot full).");
                 return;
             }
+            // Last, because it can alert the player that an export was held
+            // back: only true when there was one to run.
+            if (automatic && !AutomaticExportAllowed()) return;
             _pendingCartoDir = Path.Combine(cityDir, "carto");
             _promptUI?.SetCartoExporting(true);
             _log.Info($"RequestCartoExport: queued; will run on next tick → {_pendingCartoDir}");
         }
 
-        // Runs the export queued by Request, if any. Call once per tick.
+        // Drops the export queued by Request, if any. Call when the city it was
+        // queued for is no longer the one in the game.
+        public void CancelPending()
+        {
+            if (_pendingCartoDir == null) return;
+
+            _log.Info($"Carto export cancelled: its city was unloaded before it ran → {_pendingCartoDir}");
+            _pendingCartoDir = null;
+            _promptUI?.CartoExportFinished(false);
+        }
+
+        // Runs the export queued by Request, if any. Call once per tick while
+        // the city it was queued for is loaded.
         public void DrainPending()
         {
             if (_pendingCartoDir == null) return;
 
             string dir = _pendingCartoDir;
             _pendingCartoDir = null;
+            bool success = false;
             try
             {
                 var sw = System.Diagnostics.Stopwatch.StartNew();
@@ -135,6 +158,7 @@ namespace CityStoryMod.Systems
                     var procSw = System.Diagnostics.Stopwatch.StartNew();
                     var procResult = CartoProcessor.Process(dir);
                     procSw.Stop();
+                    success = procResult.Success;
                     if (procResult.Success)
                     {
                         _log.Info($"CartoProcessor wrote {procResult.DistrictsWritten} district chunk(s), {procResult.NamedBuildingsAssigned} buildings assigned, in {procSw.ElapsedMilliseconds}ms → {procResult.IndexPath}");
@@ -159,7 +183,7 @@ namespace CityStoryMod.Systems
             }
             finally
             {
-                _promptUI?.SetCartoExporting(false);
+                _promptUI?.CartoExportFinished(success);
             }
         }
 
@@ -179,7 +203,7 @@ namespace CityStoryMod.Systems
         }
 
         static string Describe(DateTime utc) =>
-            utc == default(DateTime) ? "(unknown)" : utc.ToString("yyyy-MM-dd HH:mm") + "Z";
+            utc == default(DateTime) ? "(unknown)" : utc.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture) + "Z";
 
         bool AutomaticExportAllowed()
         {

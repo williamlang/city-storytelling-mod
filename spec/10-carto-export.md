@@ -2,7 +2,7 @@
 
 Files: `Storyteller/CartoBridge.cs`, `Systems/CartoExportRunner.cs`, `Storyteller/CartoExportGuard.cs`.
 
-Depends on: [03](03-lifecycle-settings-locale.md) (`Mod.Log`, `Mod.LastExportedCityDir`), [04](04-export-system.md) (who asks for an export), [16](16-panel-bridge.md) (`SetCartoExporting`, `ShowAlert`). Its output feeds [11](11-carto-processor.md).
+Depends on: [03](03-lifecycle-settings-locale.md) (`Mod.Log`, `Mod.LastExportedCityDir`), [04](04-export-system.md) (who asks for an export), [16](16-panel-bridge.md) (`SetCartoExporting`, `CartoExportFinished`, `ShowAlert`). Its output feeds [11](11-carto-processor.md).
 
 ## Purpose
 
@@ -13,7 +13,7 @@ Carto is a separate Cities: Skylines II mod that exports map data to GeoJSON and
 - Carto ships precompiled Burst code. A build older than the current game can crash the process natively, where no `try`/`catch` helps. The guard exists for that case.
 
 ```
-request ──► CartoExportRunner.Request(automatic)        tick N: guard, queue, panel shows "exporting"
+request ──► CartoExportRunner.Request(automatic)        tick N: checks, queue, panel shows "exporting"
                       │
                       ▼
             CartoExportRunner.DrainPending()            tick N+1: blocks the main thread
@@ -21,7 +21,7 @@ request ──► CartoExportRunner.Request(automatic)        tick N: guard, que
               ├─ CartoBridge.TryExport(<cityDir>/carto)
               ├─ guard.MarkReturned()
               ├─ CartoProcessor.Process(<cityDir>/carto)
-              └─ panel stops showing "exporting"
+              └─ panel stops showing "exporting" and learns whether it worked
 ```
 
 ## Output location
@@ -211,10 +211,11 @@ sealed class CartoExportRunner          // internal
     public CartoExportRunner(PromptUISystem promptUI);
     public void Request(bool automatic);
     public void DrainPending();
+    public void CancelPending();
 }
 ```
 
-`ExportSystem` owns the single instance, calls `DrainPending()` once per `OnUpdate`, and exposes `public void RequestCartoExport(bool automatic) => _carto.Request(automatic);` to other systems.
+`ExportSystem` owns the single instance, calls `DrainPending()` or `CancelPending()` once per `OnUpdate` ([04](04-export-system.md#tick-onupdate)), and exposes `public void RequestCartoExport(bool automatic) => _carto.Request(automatic);` to other systems.
 
 ### Who requests an export
 
@@ -231,13 +232,21 @@ sealed class CartoExportRunner          // internal
 Checks run in this order; each failure logs and returns:
 
 1. `CartoBridge.IsAvailable` is false.
-2. `automatic` is true and the guard's verdict is not `Allow`. See the alert below.
-3. `Mod.LastExportedCityDir` is null or empty.
-4. An export is already queued. There is one slot; extra requests are dropped, not queued.
+2. `Mod.LastExportedCityDir` is null or empty.
+3. An export is already queued. There is one slot; extra requests are dropped, not queued.
+4. `automatic` is true and the guard's verdict is not `Allow`. See the alert below. Last, so the player is only told that an export was held back when there was one to run.
 
 Otherwise store `<cityDir>/carto` as the pending directory and call `SetCartoExporting(true)`.
 
-Why the export waits a tick: the panel can only repaint between frames. Setting the binding on tick N and blocking on tick N+1 lets the "exporting" indicator appear first. A background thread is not possible, because Carto reads the ECS.
+### What the panel hears
+
+`CartoExportFinished(bool success)` ends every queued export, exactly once, whether it ran, threw or was cancelled. `success` means that Carto and `CartoProcessor` both succeeded, so the processed map is new.
+
+A request with `automatic: false` that fails check 1 or 2 calls `CartoExportFinished(false)` at once, because the player is waiting for an answer. Failing check 3 says nothing: the export already queued will report. Skipped automatic requests say nothing either.
+
+### Why it waits a tick
+
+The panel can only repaint between frames. Setting the binding on tick N and blocking on tick N+1 lets the "exporting" indicator appear first. A background thread is not possible, because Carto reads the ECS.
 
 ### Alert when held back
 
@@ -257,7 +266,11 @@ Return at once if nothing is queued. Otherwise clear the slot, then:
 1. `MarkStarted()`, `CartoBridge.TryExport(dir, log)`, `MarkReturned()`. `MarkReturned` runs whether or not the export succeeded: returning at all shows that this pairing doesn't crash.
 2. On success, call `CartoProcessor.Process(dir)` immediately, on the same tick and thread, and log its counts or its error.
 3. On failure, log a warning with `ErrorType` (when present) and `ErrorMessage`. The processor does not run, so earlier chunks stay as they were.
-4. In a `finally`, call `SetCartoExporting(false)`.
+4. In a `finally`, call `CartoExportFinished(success)`.
+
+### CancelPending
+
+Return at once if nothing is queued. Otherwise log, clear the slot and call `CartoExportFinished(false)`. `ExportSystem` calls it when the city the export was queued for is no longer the one loaded. Carto would otherwise read a world that is being torn down, or write the next city's map into the previous city's folder.
 
 `FilesWritten` may count only new files on some Carto versions, so an empty array is not a failure.
 
@@ -301,6 +314,4 @@ The bridge and runner need the game and are checked by hand:
 
 ## Known issues
 
-- **The guard's verdict is checked before the city folder.** An automatic request with no known city folder can show the crash-risk alert although nothing would have been exported.
-- **A pending export is not cancelled when the city unloads.** `DrainPending` runs before `ExportSystem`'s in-game check, so an export queued on the last tick before leaving a city runs on the next tick regardless.
 - **Any death during the export counts as a crash.** Killing a frozen game mid-export leaves the marker at `started`, and automatic exports stay paused until Refresh map succeeds or Carto or the game changes.

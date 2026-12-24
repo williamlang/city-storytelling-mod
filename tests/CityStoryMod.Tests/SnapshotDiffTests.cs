@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using CityStoryMod.Snapshot;
 using FluentAssertions;
@@ -20,7 +21,7 @@ namespace CityStoryMod.Tests
             return new SnapshotFacts
             {
                 SnapshotId = id,
-                IngameDate = DateTime.Parse(date),
+                IngameDate = DateTime.Parse(date, CultureInfo.InvariantCulture),
                 ZoneCounts = new Dictionary<string, int>(),
                 DistrictZones = new Dictionary<string, Dictionary<string, int>>(),
                 NamedBuildings = new Dictionary<string, NamedBuilding>(),
@@ -33,6 +34,14 @@ namespace CityStoryMod.Tests
         static JObject Diff(SnapshotFacts previous, SnapshotFacts current) =>
             JObject.FromObject(SnapshotDiff.Compute(previous, current));
 
+        // One successful export: compared, written, then made the baseline.
+        static object Export(SnapshotDiff differ, SnapshotFacts facts)
+        {
+            object diff = differ.CompareToBaseline(facts);
+            differ.SetBaseline(facts);
+            return diff;
+        }
+
         static NamedBuilding Named(string id, string name, string type = "service", string district = null) =>
             new NamedBuilding { Id = id, Name = name, Type = type, DistrictName = district };
 
@@ -42,12 +51,30 @@ namespace CityStoryMod.Tests
         static NameRef Ref(string id, string name) => new NameRef { Id = id, Name = name };
 
         static PoliticsSummary Politics(string stage = "campaign", string mayor = null, int mayorParty = 0,
-            int year = 2026, int month = 11, int winner = -1, string winnerName = null) =>
+            int year = 2026, int month = 11, int winner = -1, string winnerName = null, bool runoff = false) =>
             new PoliticsSummary
             {
                 Present = true, Stage = stage, MayorName = mayor, MayorPartyIndex = mayorParty,
                 ElectionYear = year, ElectionMonth = month, WinnerIndex = winner, WinnerName = winnerName,
+                RunoffActive = runoff,
             };
+
+        // The election_concluded entries of a run of exports, one per diff that
+        // carries one.
+        static List<JToken> Concluded(params PoliticsSummary[] exports)
+        {
+            var differ = new SnapshotDiff();
+            var found = new List<JToken>();
+            foreach (PoliticsSummary politics in exports)
+            {
+                SnapshotFacts facts = Facts();
+                facts.Politics = politics;
+                object diff = Export(differ, facts);
+                JToken concluded = diff == null ? null : JObject.FromObject(diff).SelectToken("politics.election_concluded");
+                if (concluded != null) found.Add(concluded);
+            }
+            return found;
+        }
 
         // ---- baseline handling ----
 
@@ -56,9 +83,9 @@ namespace CityStoryMod.Tests
         {
             var differ = new SnapshotDiff();
 
-            differ.Advance(Facts("snapshot-1")).Should().BeNull();
+            Export(differ, Facts("snapshot-1")).Should().BeNull();
 
-            JObject second = JObject.FromObject(differ.Advance(Facts("snapshot-2")));
+            JObject second = JObject.FromObject(Export(differ, Facts("snapshot-2")));
             second.Value<string>("since_snapshot_id").Should().Be("snapshot-1");
         }
 
@@ -66,24 +93,44 @@ namespace CityStoryMod.Tests
         public void each_export_is_compared_to_the_one_before_it()
         {
             var differ = new SnapshotDiff();
-            differ.Advance(Facts("snapshot-1"));
-            differ.Advance(Facts("snapshot-2"));
+            Export(differ, Facts("snapshot-1"));
+            Export(differ, Facts("snapshot-2"));
 
-            JObject third = JObject.FromObject(differ.Advance(Facts("snapshot-3")));
+            JObject third = JObject.FromObject(Export(differ, Facts("snapshot-3")));
 
             third.Value<string>("since_snapshot_id").Should().Be("snapshot-2");
+        }
+
+        [Fact]
+        public void an_export_that_was_never_written_does_not_become_the_baseline()
+        {
+            var differ = new SnapshotDiff();
+            SnapshotFacts first = Facts("snapshot-1");
+            first.ZoneCounts["residential"] = 100;
+            SnapshotFacts lost = Facts("snapshot-2");
+            lost.ZoneCounts["residential"] = 120;
+            SnapshotFacts third = Facts("snapshot-3");
+            third.ZoneCounts["residential"] = 145;
+            Export(differ, first);
+
+            // The write of snapshot-2 failed, so SetBaseline was never reached.
+            differ.CompareToBaseline(lost);
+            JObject diff = JObject.FromObject(differ.CompareToBaseline(third));
+
+            diff.Value<string>("since_snapshot_id").Should().Be("snapshot-1");
+            diff["zones_delta"]["residential"].Value<int>("delta").Should().Be(45);
         }
 
         [Fact]
         public void a_reset_drops_the_baseline_so_a_loaded_save_is_not_diffed_against_the_last_one()
         {
             var differ = new SnapshotDiff();
-            differ.Advance(Facts("snapshot-1"));
+            Export(differ, Facts("snapshot-1"));
 
             differ.Reset();
 
-            differ.Advance(Facts("snapshot-2")).Should().BeNull();
-            JObject third = JObject.FromObject(differ.Advance(Facts("snapshot-3")));
+            Export(differ, Facts("snapshot-2")).Should().BeNull();
+            JObject third = JObject.FromObject(Export(differ, Facts("snapshot-3")));
             third.Value<string>("since_snapshot_id").Should().Be("snapshot-2");
         }
 
@@ -401,6 +448,8 @@ namespace CityStoryMod.Tests
         [Fact]
         public void the_election_year_advancing_concludes_the_previous_cycle()
         {
+            // The result came and went between two exports. The date is the
+            // concluded election's, not that of the one now scheduled.
             var a = Facts();
             a.Politics = Politics(year: 2026, winner: -1);
             var b = Facts();
@@ -409,8 +458,78 @@ namespace CityStoryMod.Tests
             JToken concluded = Diff(a, b)["politics"]["election_concluded"];
 
             concluded["winner_index"].Type.Should().Be(JTokenType.Null);
-            // A month of 0 is clamped to January rather than producing "2030-00".
-            concluded.Value<string>("election").Should().Be("2030-01");
+            concluded["winner_name"].Type.Should().Be(JTokenType.Null);
+            concluded.Value<string>("election").Should().Be("2026-11");
+        }
+
+        [Fact]
+        public void an_election_month_of_zero_reads_as_january()
+        {
+            Concluded(Politics(month: 0), Politics(month: 0, winner: 1)).Should().ContainSingle()
+                .Which.Value<string>("election").Should().Be("2026-01");
+        }
+
+        [Fact]
+        public void an_election_is_not_reported_again_when_the_next_one_is_scheduled()
+        {
+            List<JToken> concluded = Concluded(
+                Politics(stage: "Voting"),
+                Politics(stage: "None", winner: 2, winnerName: "Tomas Reyes"),
+                Politics(stage: "None", winner: 2, winnerName: "Tomas Reyes"),
+                Politics(stage: "CandidatesSelected", year: 2028, month: 1));
+
+            concluded.Should().ContainSingle();
+            concluded[0].Value<string>("winner_name").Should().Be("Tomas Reyes");
+            concluded[0].Value<string>("election").Should().Be("2026-11");
+        }
+
+        [Fact]
+        public void a_winner_still_set_after_the_schedule_moves_belongs_to_the_later_election()
+        {
+            // Two elections in a row won from the same slot, a whole cycle
+            // between the exports.
+            List<JToken> concluded = Concluded(
+                Politics(stage: "None", year: 2026, winner: 1, winnerName: "Ada Lindqvist"),
+                Politics(stage: "None", year: 2028, winner: 1, winnerName: "Tomas Reyes"));
+
+            concluded.Should().ContainSingle();
+            concluded[0].Value<string>("winner_name").Should().Be("Tomas Reyes");
+            concluded[0].Value<string>("election").Should().Be("2028-11");
+        }
+
+        [Fact]
+        public void a_leader_named_before_the_count_is_over_is_not_a_result()
+        {
+            List<JToken> concluded = Concluded(
+                Politics(stage: "Voting"),
+                Politics(stage: "Voting", winner: 0, winnerName: "Ada Lindqvist"),
+                Politics(stage: "None", winner: 2, winnerName: "Tomas Reyes"));
+
+            concluded.Should().ContainSingle();
+            concluded[0].Value<string>("winner_name").Should().Be("Tomas Reyes");
+        }
+
+        [Fact]
+        public void a_runoff_is_reported_once_when_it_is_decided()
+        {
+            List<JToken> concluded = Concluded(
+                Politics(stage: "Voting", year: 2026, month: 11),
+                Politics(stage: "CandidatesSelected", year: 2027, month: 1, runoff: true),
+                Politics(stage: "None", year: 2027, month: 1, winner: 0, winnerName: "Ada Lindqvist"));
+
+            concluded.Should().ContainSingle();
+            concluded[0].Value<string>("winner_name").Should().Be("Ada Lindqvist");
+            concluded[0].Value<string>("election").Should().Be("2027-01");
+        }
+
+        [Fact]
+        public void dates_ignore_the_calendar_of_the_current_culture()
+        {
+            var a = Facts(date: "2026-03-01");
+            var b = Facts(date: "2026-03-15");
+
+            using (new CultureScope("th-TH"))
+                Diff(a, b).Value<string>("since_captured_at_ingame").Should().Be("2026-03-01");
         }
     }
 }

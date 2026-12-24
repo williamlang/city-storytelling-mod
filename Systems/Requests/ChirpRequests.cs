@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Reflection;
@@ -133,7 +134,7 @@ namespace CityStoryMod.Systems.Requests
                     Path.Combine(cityDir, ChirpResultsFile),
                     JsonConvert.SerializeObject(new
                     {
-                        processed_at_utc = DateTimeOffset.UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ"),
+                        processed_at_utc = DateTimeOffset.UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture),
                         custom_chirps_available = available,
                         total = requests.Count,
                         posted = posted,

@@ -283,7 +283,7 @@ It imports no toolchain files and references no `Game`, `Colossal.*` or `Unity.*
 
 Linked files, which must therefore compile with only the .NET Framework, `System.Net.Http` and Newtonsoft.Json:
 
-- Root: `TextUtils.cs`, `PathUtils.cs`, `TemplateScaffolder.cs`, `SessionStub.cs`, `CityRename.cs`
+- Root: `TextUtils.cs`, `PathUtils.cs`, `TemplateScaffolder.cs`, `SessionStub.cs`, `CityRename.cs`, `LoadedCity.cs`
 - `Storyteller/`: `CartoProcessor.cs`, `PngWriter.cs`, `Raster.cs`, `GeoTiffReader.cs`, `MapCoords.cs`, `QuickstartConfig.cs`, `CityPointers.cs`, `CartoExportGuard.cs`, `Conversation.cs`, `HttpRetry.cs`, `ToolExecutor.cs`, `ToolSchemas.cs`, `ToolTurn.cs`, `AnthropicPromptCache.cs`, `ResponseParsing.cs`, `CommandPrompt.cs`, `RunSlot.cs`, `RunResult.cs`, `RunError.cs`, `SessionSlot.cs`, `ClaudeChat.cs`, `ClaudeStream.cs`, `ChildProcess.cs`, `OpenEvents.cs`, `ChatEpoch.cs`, `CitySettings.cs`
 - `Systems/`: `ActiveEventsCadence.cs`, and from `Collectors/` `BudgetBlock.cs`, `DemographicsTally.cs`, `TradePrice.cs`
 - `Snapshot/*.cs`, all of them

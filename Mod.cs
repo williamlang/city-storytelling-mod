@@ -18,10 +18,15 @@ namespace CityStoryMod
         public static Settings Settings { get; private set; }
         public static StorytellerDispatcher Storyteller { get; private set; }
 
-        // Most recent successfully-exported city dir. Settings' Open Story Folder
+        // Which loaded game we are looking at. ExportSystem drives it.
+        public static readonly LoadedCity City = new LoadedCity();
+
+        // The loaded city's folder, and the only way other code should find it.
+        // Null until the first successful export after a save load, which every
+        // reader has to treat as "no city yet". Settings' Open Story Folder
         // button uses this so the player lands in the right per-city folder when
-        // they click it mid-game. Null until the first export of a session.
-        public static string LastExportedCityDir { get; set; }
+        // they click it mid-game.
+        public static string LastExportedCityDir => City.Dir;
 
         // Set once when the mod loads (CS2 launch). Every snapshot in this play session
         // carries this id so the storytelling agent can bucket snapshots without inferring
@@ -32,7 +37,7 @@ namespace CityStoryMod
         public void OnLoad(UpdateSystem updateSystem)
         {
             SessionStartedAtUtc = DateTime.UtcNow;
-            SessionId = $"session-{DateTimeOffset.UtcNow.ToUnixTimeSeconds()}";
+            SessionId = FormattableString.Invariant($"session-{DateTimeOffset.UtcNow.ToUnixTimeSeconds()}");
 
             Settings = new Settings(this);
             Settings.RegisterInOptionsUI();

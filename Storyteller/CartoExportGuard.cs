@@ -47,7 +47,7 @@ namespace CityStoryMod.Storyteller
         public CartoExportGuard(string stateFile, string cartoVersion, DateTime cartoWrittenUtc, DateTime gameWrittenUtc)
         {
             _stateFile = stateFile;
-            _pairing = $"{cartoVersion}|{cartoWrittenUtc.Ticks}|{gameWrittenUtc.Ticks}";
+            _pairing = FormattableString.Invariant($"{cartoVersion}|{cartoWrittenUtc.Ticks}|{gameWrittenUtc.Ticks}");
             _cartoPredatesGame = cartoWrittenUtc != default(DateTime)
                 && gameWrittenUtc != default(DateTime)
                 && cartoWrittenUtc < gameWrittenUtc;

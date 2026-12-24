@@ -31,6 +31,7 @@ public struct PoliticsSummary
     public int MayorPartyIndex;
     public int ElectionYear;
     public int ElectionMonth;
+    public bool RunoffActive;    // no majority: the date is now the runoff's
     public int WinnerIndex;      // -1 when unset
     public string WinnerName;
 }
@@ -50,7 +51,8 @@ public sealed class SnapshotFacts
 
 public sealed class SnapshotDiff
 {
-    public object Advance(SnapshotFacts current);
+    public object CompareToBaseline(SnapshotFacts current);
+    public void SetBaseline(SnapshotFacts written);
     public void Reset();
     public static object Compute(SnapshotFacts previous, SnapshotFacts current);
 }
@@ -80,12 +82,13 @@ All members are fields, not properties. `DistrictName` is null when a building i
 
 ### Baseline
 
-`SnapshotDiff` holds the facts of the previous export in memory.
+`SnapshotDiff` holds the facts of the last written export in memory.
 
-- `Advance(current)` returns `Compute(previous, current)`, or null when there is no previous export, and then makes `current` the baseline.
-- `Reset()` drops the baseline, so the next `Advance` returns null.
+- `CompareToBaseline(current)` returns `Compute(baseline, current)`, or null when there is no baseline. It changes nothing.
+- `SetBaseline(written)` makes these facts the baseline.
+- `Reset()` drops the baseline, so the next `CompareToBaseline` returns null.
 
-`ExportSystem` keeps one instance, calls `Reset` on every save load and `Advance` exactly once per export. The baseline is never read back from disk.
+`ExportSystem` keeps one instance. It calls `Reset` on every save load, `CompareToBaseline` while building a snapshot, and `SetBaseline` only once that snapshot's file is on disk: a diff names its baseline by id, and changes since a snapshot nobody can read would be lost. The baseline is never read back from disk.
 
 Why reset on load: the loaded world is another city, or the same one at another time, and comparing across that would report everything as demolished and rebuilt.
 
@@ -96,7 +99,7 @@ Why reset on load: the loaded world is another city, or the same one at another 
 ```jsonc
 {
   "since_snapshot_id": "snapshot-1",            // previous.SnapshotId
-  "since_captured_at_ingame": "2026-03-01",     // previous.IngameDate, yyyy-MM-dd
+  "since_captured_at_ingame": "2026-03-01",     // previous.IngameDate, yyyy-MM-dd, invariant culture
   "ingame_days_elapsed": 14,                    // (int)(current - previous).TotalDays, truncated
   "zones_delta": { "residential": { "from": 100, "to": 145, "delta": 45 } },
   "district_zone_deltas": { "Pine Quarter": { "residential": { "from": 10, "to": 55, "delta": 45 } } },
@@ -150,13 +153,21 @@ Null unless `Present` is true on both sides and at least one of these applies. K
 |---|---|---|
 | `stage` | `Stage` differs | `{ from, to }` |
 | `new_mayor` | current `MayorName` is not null or empty and differs from the previous one | `{ name, party_index, from, incumbent_party_held }` |
-| `election_concluded` | current `WinnerIndex >= 0` and differs from the previous one, or `ElectionYear` increased and the previous year was above 0 | `{ winner_index, winner_name, election }` |
+| `election_concluded` | an election was decided since the previous export, see below | `{ winner_index, winner_name, election }` |
 
-- `from` in `new_mayor` is the previous name as it was, null or empty included. `winner_name` is the current value, whether or not there is a winner index.
+- `from` in `new_mayor` is the previous name as it was, null or empty included.
 - `incumbent_party_held` is true when the party index is unchanged and there was a previous mayor (name not null or empty). A first mayor is never a hold.
 - A mayor name going blank is not reported. It happens briefly while names resolve.
-- `winner_index` is the current index, or null when it is negative.
-- `election` is `"YYYY-MM"` from the current year (4 digits) and month (2 digits, at least 1, so month 0 becomes `01`), or null when the current year is 0 or less.
+- `election` is `"YYYY-MM"` from a year (4 digits) and month (2 digits, at least 1, so month 0 becomes `01`), or null when the year is 0 or less.
+
+**`election_concluded`** reports each election once. A side *has a result* when its `WinnerIndex >= 0` and its `Stage` isn't `Voting`: Elections names a leader an hour before it announces the results, from the votes counted so far. Two sides are about the same election when year and month are equal.
+
+| Previous | Current | Reported |
+|---|---|---|
+| no result, or a result of another election | has a result | the current `WinnerIndex`, `WinnerName` and date |
+| has a result | no result | nothing. It was reported when it appeared; Elections clears the winner when it schedules the next campaign |
+| no result, year above 0 | no result, a later year, `RunoffActive` false | `winner_index` and `winner_name` null, with the **previous** date: that election was decided and cleared between the two exports |
+| no result | no result, `RunoffActive` true | nothing. A runoff moves the date but settles nothing; its own result is reported when it comes |
 
 ## Retention
 
@@ -215,15 +226,17 @@ Plain substrings would find `port` in `Sports` and `Support`, `bus` in `Business
 
 ## Acceptance
 
-Diff tests serialize the result of `Compute` or `Advance` with `JObject.FromObject` and check the JSON. "Empty facts" means all dictionaries empty and `Politics` default.
+Diff tests serialize the result of `Compute` or `CompareToBaseline` with `JObject.FromObject` and check the JSON. "Export" is `CompareToBaseline` followed by `SetBaseline`. "Empty facts" means all dictionaries empty and `Politics` default.
 
 ### Baseline
 
 | Case | Expected |
 |---|---|
-| First `Advance` | null |
-| `Advance` with snapshot-1, 2, 3 | second diff has `since_snapshot_id` `snapshot-1`, third `snapshot-2` |
-| `Advance(1)`, `Reset`, `Advance(2)`, `Advance(3)` | null for 2; diff for 3 is against `snapshot-2` |
+| First export | null |
+| Export snapshot-1, 2, 3 | second diff has `since_snapshot_id` `snapshot-1`, third `snapshot-2` |
+| Export 1, `Reset`, export 2, export 3 | null for 2; diff for 3 is against `snapshot-2` |
+| Export 1 (residential 100), only compare 2 (120), compare 3 (145) | diff for 3 is against `snapshot-1`, residential delta 45 |
+| Any diff under the current culture `th-TH` | `since_captured_at_ingame` is still the Gregorian date |
 | 2026-03-01 to 2026-03-15 | `since_captured_at_ingame` `2026-03-01`, `ingame_days_elapsed` 14 |
 | Any diff | top-level keys in exactly the order above |
 | Same zone counts and buildings on both sides | empty `zones_delta` and `district_zone_deltas`, both churn totals 0, `added` empty, `politics` null |
@@ -256,7 +269,12 @@ Defaults for these cases: `Present` true, stage `campaign`, year 2026, month 11,
 | No mayor (party 0) → Ada Lindqvist (party 0) | `incumbent_party_held` false |
 | Mayor name → null | null |
 | `WinnerIndex` -1 → 2, winner Tomas Reyes | `election_concluded`: 2, Tomas Reyes, `2026-11` |
-| Year 2026 → 2030, month 0, no winner | `election_concluded`: `winner_index` null, `election` `2030-01` |
+| Month 0, `WinnerIndex` -1 → 1 | `election` `2026-01` |
+| Year 2026 → 2030, month 0, no winner on either side | `election_concluded`: `winner_index` and `winner_name` null, `election` `2026-11` |
+| Exports: `Voting`; `None` with winner 2; the same again; `CandidatesSelected`, 2028-01, no winner | reported once: Tomas Reyes, `2026-11` |
+| Winner 1 (Ada Lindqvist) in 2026 → winner 1 (Tomas Reyes) in 2028 | Tomas Reyes, `2028-11` |
+| Exports: `Voting`; `Voting` with winner 0; `None` with winner 2 | reported once, for winner 2 |
+| Exports: `Voting` 2026-11; runoff 2027-01, no winner; `None` 2027-01 with winner 0 | reported once: winner 0, `2027-01` |
 
 ### Calendar
 
@@ -308,8 +326,3 @@ With now = 2026-06-15 12:00 UTC and a 7-day window unless stated:
 | `clock.json` and `notes.md` written 90 days ago | returns 0, both kept |
 | Name dated 3 days old | kept at 7 days, deleted at 2 |
 | Directory doesn't exist | returns 0, no exception, exactly one warning, containing `could not list` |
-
-## Known issues
-
-- **An election can be reported twice, the second time wrongly.** A winner appearing reports the election. If the schedule then moves to the next cycle, the year increases and `election_concluded` fires again, with the next election's date and possibly the old winner. The acceptance test covers the second path on its own.
-- **A lost write loses a diff.** `Advance` runs before the file is written. If the write fails, the next diff names a `since_snapshot_id` that doesn't exist, and the changes before it are never reported.
