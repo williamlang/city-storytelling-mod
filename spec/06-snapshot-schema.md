@@ -1,4 +1,4 @@
-# 06 — Snapshot schema (v0.12)
+# 06 — Snapshot schema (v0.13)
 
 The JSON contract between the mod (producer) and the storyteller agent (consumer). Each export writes one file. This file defines what the file contains; [07](07-snapshot-collectors.md) defines where each value is read from, [08](08-snapshot-diff.md) how `diff` is computed, [09](09-peer-mod-bridges.md) how the peer-mod blocks are filled, and [04](04-export-system.md) when an export happens.
 
@@ -28,7 +28,7 @@ Zone types, used by `city.zones`, `district_zones`, `diff` and `noise_sources[].
 
 | Key | Type | Null or empty when |
 |---|---|---|
-| `schema_version` | string, `"0.12"` | never |
+| `schema_version` | string, `"0.13"` | never |
 | `mod_version` | string, the mod's four-part assembly version, e.g. `"0.5.0.0"` | never |
 | `snapshot_id` | string, `"snapshot-<unix>"`, equal to the filename stem | never |
 | `session_id` | string, `"session-<unix>"`, fixed when the mod loads, so one value per game launch | never |
@@ -136,7 +136,16 @@ The world the city sits in. Every member is nullable on its own.
 
 `social`: `homeless_count`, `unemployed_count`, `crime_count`, `crime_rate`. `crime_count` is reported crime over the game's statistics window and is a different measure from `crime.city.active_criminals`.
 
-`budget`: `income_daily`, `tax_residential`. Neither means what its name says; see [Known issues](#known-issues). `city.money` compared across two snapshots is the reliable way to see net cash flow.
+`budget`:
+
+| Key | Type | Meaning |
+|---|---|---|
+| `income_daily` | int | sum of `income_by_source` |
+| `expenses_daily` | int | sum of `expenses_by_source`, positive |
+| `income_by_source` | object | `tax_residential`, `tax_commercial`, `tax_industrial`, `fee_healthcare`, `fee_electricity`, `government_subsidy`, `fee_education`, `export_electricity`, `export_water`, `fee_parking`, `fee_public_transport`, `tax_office`, `fee_garbage`, `fee_water`, `fee_leisure` |
+| `expenses_by_source` | object | `subsidy_residential`, `loan_interest`, `import_electricity`, `import_water`, `export_sewage`, `service_upkeep`, `subsidy_commercial`, `subsidy_industrial`, `subsidy_office`, `import_police_service`, `import_ambulance_service`, `import_hearse_service`, `import_fire_engine_service`, `import_garbage_service`, `map_tile_upkeep`, `leisure_district_upkeep` |
+
+The keys are the snake_case names of `Game.City.IncomeSource` and `ExpenseSource`; every source is present, zero or not. The figures cover the trailing in-game day, which is one month on the calendar, as booked by the game: they lag a change in taxes or services, and are partial in a city's first day.
 
 ### `pollution`
 
@@ -156,7 +165,7 @@ How to read it:
 
 - The top-level averages include the polluters' own plots, so an industrial district reads high because the plant is loud at the plant. `residential` is what homes experience, and is the figure for resident complaints.
 - Blame a source for noise only when its coordinates are near a hotspot's.
-- Both lists are ranked without a minimum, so entries can have `noise: 0`.
+- Buildings with `noise` 0 are left out of both lists, so either can be shorter than 8 or empty.
 
 ### `land_value`
 
@@ -213,16 +222,16 @@ Every followed citizen is always included. The random fill brings the total up t
 | Key | Type | Meaning |
 |---|---|---|
 | `citizens_total` | int | same as `city.citizens_total` |
-| `sampled` | int | citizens examined, at most 5000 |
-| `truncated` | bool | true when `citizens_total` exceeds `sampled` |
+| `sampled` | int | same as `citizens_total` |
+| `truncated` | bool | always false |
 | `flag_counts` | object | count per game citizen-state flag, in order first seen |
 | `avg_wellbeing`, `avg_health` | double? | unrounded, 0–100; null with no citizens |
 | `birthday_min`, `birthday_max` | int? | in-game day of birth; negative for people born before the city |
-| `employed` | int | examined citizens with a workplace |
+| `employed` | int | citizens with a workplace |
 
 Flag names: `None`, `AgeBit1`, `AgeBit2`, `MovingAwayReachOC`, `Male`, `EducationBit1`–`EducationBit3`, `FailedEducationBit1`, `FailedEducationBit2`, `Tourist`, `Commuter`, `LookingForPartner`, `ValidCitizen`, `BicycleUser`, `Homeless`. The two age bits form a 2-bit band, the education bits a 3-bit level.
 
-All values except `citizens_total` describe only the first `sampled` citizens. When `truncated` is true, scale them or use them as proportions.
+The block covers every citizen, residents or not.
 
 ### `diff`
 
@@ -252,7 +261,7 @@ With InfoLoom: `{ source: "InfoLoomTwo", mod_version, imports, exports }`. Witho
 - `imports[]`: `{ resource, amount_per_day, buy_cost }`
 - `exports[]`: `{ resource, amount_per_day, sell_cost }`
 
-Only resources moving at least 1 unit a day are listed, largest first. Amounts are ints. Costs are rounded to 1 decimal. `resource` is the game's resource name, e.g. `"ConvenienceFood"`.
+Only resources moving at least 1 unit a day are listed, largest first. Amounts are ints. Costs are the per-unit price the game computes for moving the resource through an outside connection, rounded to 6 decimals, or null when there is no price. `resource` is the game's resource name, e.g. `"ConvenienceFood"`.
 
 ### `labor`
 
@@ -296,7 +305,7 @@ The agent uses `trade` and `labor` only when `"infoloom"` is in the city's `sett
 
 ```json
 {
-  "schema_version": "0.12",
+  "schema_version": "0.13",
   "mod_version": "0.5.0.0",
   "snapshot_id": "snapshot-1796344251",
   "session_id": "session-1796330996",
@@ -366,7 +375,12 @@ The agent uses `trade` and `labor` only when `"infoloom"` is in the city's `sett
       "moved_away_by_reason": { "no_suitable_property": 0, "not_happy": 5, "no_adults": 0, "no_money": 2, "tourist_no_target": 0, "tourist_no_hotel": 0, "tourist_no_money": 0, "trip_need_not_moved_in": 0 }
     },
     "social": { "homeless_count": 3, "unemployed_count": 118, "crime_count": 4, "crime_rate": 2 },
-    "budget": { "income_daily": 15910, "tax_residential": 59296 }
+    "budget": {
+      "income_daily": 15910,
+      "expenses_daily": 11240,
+      "income_by_source": { "tax_residential": 9800, "tax_commercial": 2600, "tax_industrial": 1400, "fee_healthcare": 120, "fee_electricity": 700, "government_subsidy": 0, "fee_education": 90, "export_electricity": 0, "export_water": 0, "fee_parking": 40, "fee_public_transport": 0, "tax_office": 600, "fee_garbage": 200, "fee_water": 360, "fee_leisure": 0 },
+      "expenses_by_source": { "subsidy_residential": 0, "loan_interest": 0, "import_electricity": 0, "import_water": 0, "export_sewage": 0, "service_upkeep": 10900, "subsidy_commercial": 0, "subsidy_industrial": 0, "subsidy_office": 0, "import_police_service": 0, "import_ambulance_service": 0, "import_hearse_service": 0, "import_fire_engine_service": 0, "import_garbage_service": 0, "map_tile_upkeep": 340, "leisure_district_upkeep": 0 }
+    }
   },
   "pollution": {
     "city": { "air": 12.31, "ground": 4.12, "noise": 21.7, "residential": { "air": 6.02, "ground": 1.2, "noise": 14.05, "samples": 412 } },
@@ -438,8 +452,8 @@ The agent uses `trade` and `labor` only when `"infoloom"` is in the city's `sett
   "trade": {
     "source": "InfoLoomTwo",
     "mod_version": "1.22.1.0",
-    "imports": [ { "resource": "Petrochemicals", "amount_per_day": 1820, "buy_cost": 0.0 } ],
-    "exports": [ { "resource": "Timber", "amount_per_day": 940, "sell_cost": 0.0 } ]
+    "imports": [ { "resource": "Petrochemicals", "amount_per_day": 1820, "buy_cost": 0.031412 } ],
+    "exports": [ { "resource": "Timber", "amount_per_day": 940, "sell_cost": 0.012087 } ]
   },
   "labor": {
     "source": "InfoLoomTwo",
@@ -491,8 +505,5 @@ The agent uses `trade` and `labor` only when `"infoloom"` is in the city's `sett
 
 ## Known issues
 
-- **`city.budget` is mislabelled.** The game keeps `Income` per income source and `ResidentialTaxableIncome` per job level, and the mod reads parameter 0 of each. So `income_daily` is residential tax revenue only, not city income, and `tax_residential` is the untaxed household income of uneducated workers, not tax. The second is often larger than the first. Total income is the sum over `Game.City.IncomeSource` 0–14; expenses are the sum over `Game.City.ExpenseSource` 0–15 of `StatisticType.Expense`.
-- **`demographics.employed` is not a city total in large cities.** It covers the first 5000 citizens. `labor.workforce.totals.employed` is the real figure when InfoLoom is on.
-- **`buy_cost` and `sell_cost` have been 0 in every recorded snapshot** (InfoLoom 1.0.0.0 and 1.22.1.0). The likely cause is that per-unit prices are below 0.05 and vanish in the one-decimal rounding; not confirmed.
 - **`mod_version` lags the release.** It is the assembly version from the project file (0.5.0.0), not the published version (0.8.0).
 - **Dates use the machine's culture.** The format strings are applied without an invariant culture, so a system with a non-Gregorian calendar or a `.` time separator would emit different text.

@@ -139,31 +139,23 @@ namespace CityStoryMod.Systems.Collectors
             }
         }
 
-        // City-wide budget read. Income and ResidentialTaxableIncome are
-        // verified against multi-day live data — they move and the residential
-        // value drives the bulk of city revenue. city.money already carries
-        // the running balance, so the agent can compute net flow from those
-        // two plus the previous snapshot's money field.
+        // City-wide budget, per source. Income and Expense are daily statistics
+        // keyed by the source: the game's budget step feeds them 1/32 of the
+        // current daily figure 32 times a day, so the value is the trailing
+        // in-game day (one month on the calendar). Expenses are positive.
         //
-        // Expense, CommercialTaxableIncome, IndustrialTaxableIncome, and
-        // OfficeTaxableIncome all returned 0 against parameter=0 on a city
-        // with 60 commercial + 17 industrial buildings and a known-negative
-        // net cash flow. They almost certainly need a non-zero parameter to
-        // roll up correctly (sub-category sums like Expense-by-service or
-        // taxable-income-by-density), the same way MovedAwayReason is keyed
-        // by the reason enum. Dropped from the snapshot until we know the
-        // right parameter shape — wrong data is worse than missing data.
-        // Follow-up: https://github.com/williamlang/city-storytelling-mod/issues
+        // Not CityServiceBudgetSystem, which the budget panel reads: its
+        // arrays are not saved and are filled one update late, so on a paused,
+        // freshly loaded city they can still be empty or belong to the
+        // previously loaded one. The statistics are part of the save.
         public object ReadBudgetStats()
         {
             if (_cityStatistics == null) return null;
             try
             {
-                return new
-                {
-                    income_daily    = _cityStatistics.GetStatisticValue(StatisticType.Income, 0),
-                    tax_residential = _cityStatistics.GetStatisticValue(StatisticType.ResidentialTaxableIncome, 0),
-                };
+                return BudgetBlock.Build<IncomeSource, ExpenseSource>(
+                    source => _cityStatistics.GetStatisticValue(StatisticType.Income, source),
+                    source => _cityStatistics.GetStatisticValue(StatisticType.Expense, source));
             }
             catch (Exception ex)
             {

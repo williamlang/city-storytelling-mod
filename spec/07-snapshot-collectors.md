@@ -4,19 +4,22 @@ How each snapshot field is read out of the running game. The output shape is in 
 
 ## Files
 
-All in `Systems/Collectors/`, namespace `CityStoryMod.Systems.Collectors`, all types internal. None is unit-tested: they need the live ECS world.
+All in `Systems/Collectors/`, namespace `CityStoryMod.Systems.Collectors`, all types internal. `BudgetBlock`, `DemographicsTally` and `TradePrice` are plain C# and unit-tested (`CollectorBlocksTests`); the others need the live ECS world and are not.
 
 | File | Type | Fills |
 |---|---|---|
 | `CityContext.cs` | `CityContext`, `DistrictIndex` | shared access |
 | `CityStatsReader.cs` | `CityStats`, `CityStatsReader` | scalar members of `city` |
 | `CityStatisticsReader.cs` | `CityStatisticsReader` | `city.churn`, `.social`, `.budget` |
+| `BudgetBlock.cs` | `BudgetBlock` | shape of `city.budget` |
 | `MapMetadataReader.cs` | `MapMetadataReader` | `map` |
 | `BuildingCollector.cs` | `BuildingCollector` | `city.zones`, `district_zones`, diff inputs |
 | `NamedEntityCollector.cs` | `NamedEntities`, `NamedEntityCollector` | `outside_connections`, `water_sources` |
 | `PollutionCollector.cs` | `PollutionCollector` | `pollution` |
 | `LandValueCollector.cs` | `LandValueCollector` | `land_value` |
 | `CitizenCollector.cs` | `CitizenCollector` | `demographics`, `citizens_sample`, `crime`, `tourists` |
+| `DemographicsTally.cs` | `DemographicsTally` | counting for `demographics` |
+| `TradePrice.cs` | `TradePrice` | trade prices for [09](09-peer-mod-bridges.md) |
 | `ServiceCollector.cs` | `ServiceCollector` | `services` |
 | `LoadedModsCollector.cs` | `LoadedModsCollector` | `mods.loaded` |
 | `ExportDiagnostics.cs` | `ExportDiagnostics` | log only |
@@ -168,12 +171,14 @@ The concrete `Game.Simulation.CityStatisticsSystem` depends on Burst-generated t
 | `unemployed_count` | `Unemployed` | 0 |
 | `crime_count` | `CrimeCount` | 0 |
 | `crime_rate` | `CrimeRate` | 0 |
-| `income_daily` | `Income` | 0 |
-| `tax_residential` | `ResidentialTaxableIncome` | 0 |
 
 `moved_away_by_reason` reads `MovedAwayReason` once per value of `Game.Agents.MoveAwayReason`: 1 `no_suitable_property`, 2 `not_happy`, 3 `no_adults`, 4 `no_money`, 5 `tourist_no_target`, 6 `tourist_no_hotel`, 7 `tourist_no_money`, 8 `trip_need_not_moved_in`. 0 (`None`) is left out.
 
-What the parameter means depends on the statistic: a `Game.City.IncomeSource` for `Income`, an `ExpenseSource` for `Expense`, a job level (0–4) for `ResidentialTaxableIncome`, a resource index for the commercial, industrial and office equivalents. That is why the last two rows are partial values, and why `Expense` and the other tax statistics read 0 with parameter 0 and are not exported. See [06, Known issues](06-snapshot-schema.md#known-issues).
+**Budget.** `ReadBudgetStats` calls `BudgetBlock.Build<IncomeSource, ExpenseSource>`, which reads `Income` and `Expense` with each enum value (except `Count`) as the parameter, keys them by the snake_case enum name and sums each side as `long`. Sources come from the enums at runtime, so one added by a game patch is included.
+
+The values are daily statistics: the game's `BudgetApplySystem` books 1/32 of the current daily figure 32 times an in-game day, expenses as positive amounts, and the statistic is the sum over the last 32 samples.
+
+Why not `CityServiceBudgetSystem.GetIncome` / `GetExpense`, which the budget panel uses: its arrays are not saved, and each is filled by a job whose result is copied on the following update. On a paused, freshly loaded city (the most important export) they can be empty or still hold the previously loaded city's figures. The statistics are saved with the city.
 
 ## MapMetadataReader
 
@@ -246,7 +251,7 @@ For each entity in `Buildings` that has `Game.Objects.Transform`:
 
 Sums are `long`; averages are `Math.Round((double)sum / n, 2)`.
 
-`noise_hotspots`: residential records by noise descending, first 8 (`PollutionTopN`). `noise_sources`: the same over non-residential records, plus `type`. Names are resolved only for these.
+`noise_hotspots`: residential records with noise above 0, by noise descending, first 8 (`PollutionTopN`). `noise_sources`: the same over non-residential records, plus `type`. Names are resolved only for these.
 
 Why sample at buildings: mapping grid cells to districts would need polygon tests, while a building already knows its district, and buildings are where people are.
 
@@ -258,7 +263,7 @@ sealed class LandValueCollector { public LandValueCollector(CityContext city); p
 
 Uses `Game.Simulation.LandValueSystem`. The grid field is `m_Map`, resolved on the base type `CellMapSystem<LandValueCell>`. For each building with a `Transform`: `idx = LandValueSystem.GetCellIndex(pos)` (static), skip if outside the array, sample `m_LandValue` (float).
 
-City average: each sample is rounded to a whole number before summing. District average: the unrounded samples. Both are rounded to 2 decimals. Returns null if the system, field or grid is missing or nothing was sampled.
+City and district averages are over the unrounded samples, summed as `double`, and rounded to 2 decimals. Returns null if the system, field or grid is missing or nothing was sampled.
 
 ## CitizenCollector
 
@@ -285,13 +290,20 @@ sealed class CitizenCollector
 
 **Home building** of a household: `Game.Buildings.PropertyRenter.m_Property` if that entity exists, else `HomelessHousehold.m_TempHome` if that exists, else none.
 
+### Removed citizens
+
+`Citizens` itself does not exclude `Deleted` and `Temp`, so the collector does: demographics skips whole chunks that carry either, the living-resident rule rejects such entities, and so does the tourist count.
+
 ### Demographics
 
-Looks at the first `min(total, 5000)` entities of `Citizens` (`MaxCitizensSampled`), in query order, with no resident filter. Fields of `Citizen` are read by reflection by name: `m_State`, `m_WellBeing`, `m_Health`, `m_BirthDay`.
+Covers every citizen in `Citizens`, with no resident filter. Large cities hold hundreds of thousands, and this runs on the main thread, so it reads chunk arrays: complete the jobs writing `Citizen` and `Worker`, take `ToArchetypeChunkArray`, and for each chunk read the `Citizen` array and, if the chunk has it, the `Worker` array. `DemographicsTally` does the counting.
 
-- `flag_counts`: `m_State.ToString()` split on commas, trimmed, each part counted.
-- `avg_wellbeing`, `avg_health`: plain means, not rounded.
-- `employed`: has `Worker` and `Worker.m_Workplace` is not `Entity.Null`. The component alone is not proof of a job. The first worker seen is passed to `DumpFieldsOnce<Worker>`.
+- `flag_counts`: citizens are counted per distinct `m_State` value, and at the end each value's `ToString()` is split on commas and its count added to every part.
+- `avg_wellbeing`, `avg_health`: plain means of `m_WellBeing` and `m_Health`, not rounded.
+- `birthday_min`, `birthday_max`: range of `m_BirthDay`.
+- `employed`: `Worker.m_Workplace` is not `Entity.Null`. The component alone is not proof of a job. The first worker seen is passed to `DumpFieldsOnce<Worker>`.
+
+Each export logs the citizen count, the employed count and the time taken.
 
 ### Sample
 
@@ -360,8 +372,5 @@ sealed class ExportDiagnostics
 
 ## Known issues
 
-- **`demographics` is cut at 5000 citizens** in query order, which is not a random sample. `employed` is then a partial count that looks like a total.
-- **`Citizens` has no `Deleted` or `Temp` exclusion**, unlike every other query, so counts can include citizens being removed.
-- **`other` includes map scenery.** An empty new city has 10–18 "other" buildings (monuments, ruins), which also show up in `noise_sources` with noise 0.
-- **City land value is rounded per sample** and the district values are not, so the two can differ slightly for the same buildings.
+- **`other` includes map scenery.** An empty new city has 10–18 "other" buildings (monuments, ruins).
 - **Districts are keyed by display name.** Two districts with the same name are merged in every per-district block.

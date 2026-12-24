@@ -3,6 +3,7 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
+using CityStoryMod.Systems.Collectors;
 using Colossal.Logging;
 using Game.Modding;
 using Game.SceneFlow;
@@ -119,22 +120,25 @@ namespace CityStoryMod.Storyteller
             // signals; round to whole units per day. A resource counts as an
             // import or export only when its amount clears 1/day, so trace
             // noise doesn't bloat the lists.
-            var imp = new List<(string r, int amt, double cost)>();
-            var exp = new List<(string r, int amt, double cost)>();
+            var imp = new List<(string r, int amt, double? cost)>();
+            var exp = new List<(string r, int amt, double? cost)>();
             foreach (object tc in rows)
             {
                 string resource = MStr(tc, "Resource");
                 if (string.IsNullOrEmpty(resource)) continue;
                 float import = MFloat(tc, "ImportAmount");
                 float export = MFloat(tc, "ExportAmount");
-                if (import >= 1f) imp.Add((resource, (int)Math.Round(import), Round1(MFloat(tc, "BuyCost"))));
-                if (export >= 1f) exp.Add((resource, (int)Math.Round(export), Round1(MFloat(tc, "SellCost"))));
+                if (import >= 1f) imp.Add((resource, (int)Math.Round(import), TradePrice.Clean(MFloat(tc, "BuyCost"))));
+                if (export >= 1f) exp.Add((resource, (int)Math.Round(export), TradePrice.Clean(MFloat(tc, "SellCost"))));
             }
             imp.Sort((a, b) => b.amt.CompareTo(a.amt));
             exp.Sort((a, b) => b.amt.CompareTo(a.amt));
 
             var imports = imp.Select(x => (object)new { resource = x.r, amount_per_day = x.amt, buy_cost = x.cost }).ToList();
             var exports = exp.Select(x => (object)new { resource = x.r, amount_per_day = x.amt, sell_cost = x.cost }).ToList();
+
+            int priced = imp.Count(x => x.cost.HasValue) + exp.Count(x => x.cost.HasValue);
+            log?.Info($"InfoLoomBridge: {imp.Count} imports, {exp.Count} exports, {priced} with a price.");
 
             return new { source = AssemblyName, mod_version = _version, imports, exports };
         }
@@ -154,16 +158,20 @@ namespace CityStoryMod.Storyteller
             object sys = GetSystem(world, WorkforceSystemTypeName);
             if (sys == null) return null;
 
+            // The selection is the player's, so it goes back however this ends.
             object saved = SetSelectedDistrictNull(sys);
-            try { Invoke(sys, "RecalculateNow"); }
+            List<object> rows;
+            try
+            {
+                Invoke(sys, "RecalculateNow");
+                rows = ReadNativeArray(sys, "m_Results");
+            }
             catch (Exception ex)
             {
-                log?.Warn($"InfoLoomBridge: workforce RecalculateNow failed: {ex.Message}");
-                RestoreSelectedDistrict(sys, saved);
+                log?.Warn($"InfoLoomBridge: workforce read failed: {ex.Message}");
                 return null;
             }
-            List<object> rows = ReadNativeArray(sys, "m_Results");
-            RestoreSelectedDistrict(sys, saved);
+            finally { RestoreSelectedDistrict(sys, saved); }
             if (rows == null) return null;
 
             var byLevel = new List<object>();
@@ -196,16 +204,19 @@ namespace CityStoryMod.Storyteller
             if (sys == null) return null;
 
             object saved = SetSelectedDistrictNull(sys);
-            try { Invoke(sys, "UpdateDemographics"); }
+            List<object> bands, totalsArr;
+            try
+            {
+                Invoke(sys, "UpdateDemographics");
+                bands = ReadNativeArray(sys, "m_LifecycleDetails");
+                totalsArr = ReadNativeArray(sys, "m_Totals");
+            }
             catch (Exception ex)
             {
-                log?.Warn($"InfoLoomBridge: UpdateDemographics failed: {ex.Message}");
-                RestoreSelectedDistrict(sys, saved);
+                log?.Warn($"InfoLoomBridge: demographics read failed: {ex.Message}");
                 return null;
             }
-            List<object> bands = ReadNativeArray(sys, "m_LifecycleDetails");
-            List<object> totalsArr = ReadNativeArray(sys, "m_Totals");
-            RestoreSelectedDistrict(sys, saved);
+            finally { RestoreSelectedDistrict(sys, saved); }
 
             var lifecycle = new List<object>();
             if (bands != null)

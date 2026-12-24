@@ -193,11 +193,13 @@ namespace CityStoryMod.Systems.Collectors
             // Located noise hotspots (residential receivers) and sources (loudest
             // non-residential). The agent writes a noise NIMBY story only when a
             // source sits near a hotspot — checkable from these coordinates.
-            var noiseHotspots = recs.Where(r => r.res)
+            // Zero noise is left out: a silent building is neither, and would
+            // only pad the lists with map scenery.
+            var noiseHotspots = recs.Where(r => r.res && r.noise > 0)
                 .OrderByDescending(r => r.noise).Take(PollutionTopN)
                 .Select(r => new { name = _city.Names.GetRenderedLabelName(r.e), district = r.district, noise = r.noise, x = r.x, y = r.y })
                 .ToList();
-            var noiseSources = recs.Where(r => !r.res)
+            var noiseSources = recs.Where(r => !r.res && r.noise > 0)
                 .OrderByDescending(r => r.noise).Take(PollutionTopN)
                 .Select(r => new { name = _city.Names.GetRenderedLabelName(r.e), type = _city.BuildingTypeFromMarkers(r.e) ?? "other", district = r.district, noise = r.noise, x = r.x, y = r.y })
                 .ToList();

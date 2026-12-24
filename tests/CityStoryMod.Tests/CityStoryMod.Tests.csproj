@@ -42,6 +42,9 @@
     <Compile Include="..\..\CityRename.cs" Link="LinkedSources\CityRename.cs" />
     <Compile Include="..\..\Storyteller\AnthropicPromptCache.cs" Link="LinkedSources\AnthropicPromptCache.cs" />
     <Compile Include="..\..\Snapshot\*.cs" Link="LinkedSources\Snapshot\%(Filename)%(Extension)" />
+    <Compile Include="..\..\Systems\Collectors\BudgetBlock.cs" Link="LinkedSources\BudgetBlock.cs" />
+    <Compile Include="..\..\Systems\Collectors\DemographicsTally.cs" Link="LinkedSources\DemographicsTally.cs" />
+    <Compile Include="..\..\Systems\Collectors\TradePrice.cs" Link="LinkedSources\TradePrice.cs" />
   </ItemGroup>
 
   <ItemGroup>

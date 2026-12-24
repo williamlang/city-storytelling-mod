@@ -32,6 +32,8 @@ namespace CityStoryMod.Systems.Collectors
     // the per-citizen sample, and the per-district crime and tourist counts.
     sealed class CitizenCollector
     {
+        static readonly ILog _log = Mod.Log;
+
         readonly CityContext _city;
         readonly ExportDiagnostics _diagnostics;
         EntityManager EntityManager => _city.EntityManager;
@@ -50,6 +52,7 @@ namespace CityStoryMod.Systems.Collectors
         bool TryGetResidentHousehold(Entity c, out Entity household)
         {
             household = Entity.Null;
+            if (IsRemoved(c)) return false;
             if (!_city.TryGet<Citizen>(c, out var citizen)) return false;
             if ((citizen.m_State & (CitizenFlags.Tourist | CitizenFlags.Commuter | CitizenFlags.MovingAwayReachOC)) != 0) return false;
             if (!EntityManager.HasComponent<HouseholdMember>(c)) return false;
@@ -59,6 +62,12 @@ namespace CityStoryMod.Systems.Collectors
             if (IsDead(c)) return false;
             household = hh;
             return true;
+        }
+
+        // On its way out of the world, or a tool preview.
+        bool IsRemoved(Entity c)
+        {
+            return EntityManager.HasComponent<Deleted>(c) || EntityManager.HasComponent<Temp>(c);
         }
 
         bool IsDead(Entity c)
@@ -85,91 +94,76 @@ namespace CityStoryMod.Systems.Collectors
             return Entity.Null;
         }
 
-        // Cap on how many citizens the demographics rollup walks. Past it the
-        // block reports `truncated: true`.
-        const int MaxCitizensSampled = 5000;
-
-        // Aggregate citizen-level signals into a snapshot demographics block.
-        // CitizenFlags (m_State) is treated opaquely: we split its ToString into named
-        // flags (AgeBit1, Male, EducationBit2, ...) and count each. The agent can
-        // interpret the flag names without us needing to decode the bit layout.
+        // Aggregate citizen-level signals into a snapshot demographics block,
+        // over every citizen in the city. CitizenFlags (m_State) is treated
+        // opaquely: each named flag (AgeBit1, Male, EducationBit2, ...) is
+        // counted and the agent interprets the names without us decoding the
+        // bit layout.
+        //
+        // Reads chunk arrays rather than asking the EntityManager per citizen:
+        // this runs on the main thread and large cities have hundreds of
+        // thousands of citizens.
         public object CollectDemographics()
         {
-            var flagCounts = new Dictionary<string, int>();
-            long wellbeingSum = 0, healthSum = 0;
-            int wellbeingN = 0, healthN = 0;
-            int employed = 0;
-            int birthdayMin = int.MaxValue, birthdayMax = int.MinValue;
-            bool sawBirthday = false;
+            var timer = System.Diagnostics.Stopwatch.StartNew();
+            var tally = new DemographicsTally();
 
-            const BindingFlags bf = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance;
-            var stateField     = typeof(Citizen).GetField("m_State", bf);
-            var wellbeingField = typeof(Citizen).GetField("m_WellBeing", bf);
-            var healthField    = typeof(Citizen).GetField("m_Health", bf);
-            var birthdayField  = typeof(Citizen).GetField("m_BirthDay", bf);
-            var workerWorkplaceField = typeof(Worker).GetField("m_Workplace", bf);
+            // Simulation jobs may still be writing these.
+            _city.Citizens.CompleteDependency();
+            EntityManager.CompleteDependencyBeforeRO<Worker>();
+            var citizenType = EntityManager.GetComponentTypeHandle<Citizen>(true);
+            var workerType = EntityManager.GetComponentTypeHandle<Worker>(true);
+            var entityType = EntityManager.GetEntityTypeHandle();
 
-            using var entities = _city.Citizens.ToEntityArray(Allocator.Temp);
-            int totalEntities = entities.Length;
-            int cap = Math.Min(totalEntities, MaxCitizensSampled);
-
+            using var chunks = _city.Citizens.ToArchetypeChunkArray(Allocator.TempJob);
             bool diagged = false;
-            for (int i = 0; i < cap; i++)
+            for (int i = 0; i < chunks.Length; i++)
             {
-                var e = entities[i];
-                if (!EntityManager.HasComponent<Citizen>(e)) continue;
-                var c = EntityManager.GetComponentData<Citizen>(e);
+                var chunk = chunks[i];
+                if (chunk.Has<Deleted>() || chunk.Has<Temp>()) continue;
 
-                if (stateField != null)
+                var citizens = chunk.GetNativeArray(ref citizenType);
+                for (int j = 0; j < citizens.Length; j++)
                 {
-                    string flags = stateField.GetValue(c)?.ToString() ?? "";
-                    foreach (var part in flags.Split(','))
-                    {
-                        var trimmed = part.Trim();
-                        if (trimmed.Length == 0) continue;
-                        flagCounts.TryGetValue(trimmed, out int prev);
-                        flagCounts[trimmed] = prev + 1;
-                    }
-                }
-                if (wellbeingField != null) { wellbeingSum += Convert.ToInt64(wellbeingField.GetValue(c)); wellbeingN++; }
-                if (healthField != null)    { healthSum    += Convert.ToInt64(healthField.GetValue(c));    healthN++; }
-                if (birthdayField != null)
-                {
-                    int bday = Convert.ToInt32(birthdayField.GetValue(c));
-                    if (bday < birthdayMin) birthdayMin = bday;
-                    if (bday > birthdayMax) birthdayMax = bday;
-                    sawBirthday = true;
+                    var c = citizens[j];
+                    tally.Add((int)c.m_State, c.m_WellBeing, c.m_Health, c.m_BirthDay);
                 }
 
                 // Worker / HasJobSeeker / CarKeeper / CrimeVictim etc. are passive marker
                 // components on (nearly) every citizen, not state flags. The real "is
                 // employed" signal is Worker.m_Workplace pointing at a non-null entity.
-                if (workerWorkplaceField != null && EntityManager.HasComponent<Worker>(e))
+                if (!chunk.Has(ref workerType)) continue;
+                var workers = chunk.GetNativeArray(ref workerType);
+                if (!diagged && workers.Length > 0)
                 {
-                    if (!diagged) { diagged = true; _diagnostics.DumpFieldsOnce<Worker>(e, "citizen"); }
-                    var w = EntityManager.GetComponentData<Worker>(e);
-                    var workplace = (Entity)workerWorkplaceField.GetValue(w);
-                    if (workplace != Entity.Null) employed++;
+                    diagged = true;
+                    _diagnostics.DumpFieldsOnce<Worker>(chunk.GetNativeArray(entityType)[0], "citizen");
+                }
+                for (int j = 0; j < workers.Length; j++)
+                {
+                    if (workers[j].m_Workplace != Entity.Null) tally.Employed++;
                 }
             }
 
+            _log.Info($"Demographics: {tally.Citizens} citizens, {tally.Employed} employed, {timer.ElapsedMilliseconds} ms.");
+
             return new
             {
-                citizens_total = totalEntities,
-                sampled = cap,
-                truncated = totalEntities > cap,
+                citizens_total = tally.Citizens,
+                sampled = tally.Citizens,
+                truncated = false,
 
-                flag_counts = flagCounts,
-                avg_wellbeing = wellbeingN > 0 ? (double?)((double)wellbeingSum / wellbeingN) : null,
-                avg_health    = healthN > 0    ? (double?)((double)healthSum    / healthN)    : null,
-                birthday_min = sawBirthday ? (int?)birthdayMin : null,
-                birthday_max = sawBirthday ? (int?)birthdayMax : null,
+                flag_counts = tally.FlagCounts<CitizenFlags>(),
+                avg_wellbeing = tally.AverageWellbeing,
+                avg_health    = tally.AverageHealth,
+                birthday_min = tally.BirthdayMin,
+                birthday_max = tally.BirthdayMax,
 
                 // Citizens with Worker.m_Workplace pointing at a non-null entity.
                 // Worker is added on employment, so this equals "currently employed".
                 // Non-employed = citizens_total - employed (includes kids, retirees, students,
                 // job-seekers; can't be split further without parsing m_State age bits).
-                employed = employed,
+                employed = tally.Employed,
             };
         }
 
@@ -368,7 +362,7 @@ namespace CityStoryMod.Systems.Collectors
                 var c = entities[i];
                 if (!_city.TryGet<Citizen>(c, out var citizen)) continue;
                 if ((citizen.m_State & CitizenFlags.Tourist) == 0) continue;
-                if (IsDead(c)) continue;
+                if (IsDead(c) || IsRemoved(c)) continue;
 
                 cityTotal++;
 

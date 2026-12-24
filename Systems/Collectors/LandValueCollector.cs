@@ -89,7 +89,7 @@ namespace CityStoryMod.Systems.Collectors
             }
             if (!lvOk) return null;
 
-            long citySum = 0;
+            double citySum = 0;
             int citySamples = 0;
             var districtSums = new Dictionary<string, (double sum, int samples)>();
 
@@ -104,7 +104,7 @@ namespace CityStoryMod.Systems.Collectors
                 if (idx < 0 || idx >= lvMap.Length) continue;
 
                 float lv = lvMap[idx].m_LandValue;
-                citySum += (long)Math.Round(lv);
+                citySum += lv;
                 citySamples++;
 
                 string districtName = districts.NameOf(b);
@@ -129,7 +129,7 @@ namespace CityStoryMod.Systems.Collectors
             }
             return new
             {
-                city = new { average = Math.Round((double)citySum / citySamples, 2) },
+                city = new { average = Math.Round(citySum / citySamples, 2) },
                 samples = citySamples,
                 by_district = byDistrict,
             };

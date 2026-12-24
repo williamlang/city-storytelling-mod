@@ -92,7 +92,7 @@ Fields:
 | `schedule.mayor_term_year` | `mayorTermYear` |
 | `mayor` | null when `mayor` is `Entity.Null`; else `resolveName(mayor)`, `mayorPartyIndex`, `GetPartyName(mayorPartyIndex)`, tag of `mayorTagId`, `mayorEffectTermYear`, `mayorBribeTotal` |
 | `parties` | slots 0–3 with a non-blank `GetPartyName(i)` |
-| `candidates` | `i` from 0 to `ActiveCandidateCount - 1`, skipping `Entity.Null`; `party` is `GetPartyName(party_index)`, or null when `parties` is empty |
+| `candidates` | `i` from 0 to `ActiveCandidateCount - 1`, skipping `Entity.Null`; `party` is `GetPartyName(party_index)`, or null when `parties` is empty. Elections returns a default name for an unnamed slot, so that takes a missing accessor |
 | `poll_undecided` | `pollUndecided` |
 | `result.winner_index` | `victoryPartyWinnerIndex`, or null when negative or the field is missing |
 | `result.winner_name` | name of `GetCandidate(winner index)`, else null |
@@ -162,13 +162,13 @@ InfoLoom's systems only update while their own panel is open, so a cold read ret
 | `WorkforceSystem` | `RecalculateNow()` | field `m_Results` |
 | `Demographics` | `UpdateDemographics()` | fields `m_LifecycleDetails`, `m_Totals` |
 
-The last two have a public `Entity SelectedDistrict` property, set by the player in InfoLoom's panel. Save it, set `Entity.Null` (city-wide), recalculate, read, and restore it.
+The last two have a public `Entity SelectedDistrict` property, set by the player in InfoLoom's panel. Save it, set `Entity.Null` (city-wide), recalculate, read, and restore it in a `finally`, so a throwing recalculation or read leaves the player's selection as it was.
 
 The result fields are public `NativeArray<T>`. Read them through the boxed value as `IEnumerable`, after checking `IsCreated`; a disposed array reads as null.
 
 ### Failure handling
 
-`TryRead` returns null when the bridge is unavailable, `world` is null, or both parts are null. Trade and labor are built in separate try blocks that log a warning. If `UpdateAllTradeCosts` throws, the existing values are still read. If `RecalculateNow` or `UpdateDemographics` throws, that part is null.
+`TryRead` returns null when the bridge is unavailable, `world` is null, or both parts are null. Trade and labor are built in separate try blocks that log a warning. If `UpdateAllTradeCosts` throws, the existing values are still read. If recalculating or reading the workforce or demographics arrays throws, that part is null.
 
 With a null reading, or a null `Trade`, the snapshot uses `{ imports: [], exports: [] }`.
 
@@ -176,7 +176,9 @@ With a null reading, or a null `Trade`, the snapshot uses `{ imports: [], export
 
 Row members are looked up as a public property, then a public field; a missing one is 0.
 
-**Trade.** Each row has `Resource` (string), `BuyCost`, `SellCost`, `ImportAmount`, `ExportAmount` (floats). Skip rows with an empty resource. A row is an import when `ImportAmount >= 1` and an export when `ExportAmount >= 1`; it can be both. `amount_per_day` is rounded to an int, the cost to 1 decimal. Each list is sorted by amount, descending.
+**Trade.** Each row has `Resource` (string), `BuyCost`, `SellCost`, `ImportAmount`, `ExportAmount` (floats). Skip rows with an empty resource. A row is an import when `ImportAmount >= 1` and an export when `ExportAmount >= 1`; it can be both. `amount_per_day` is rounded to an int. The cost goes through `TradePrice.Clean`: 6 decimals, or null unless it is above 0 and below 1e30. Each list is sorted by amount, descending, and the counts of rows and priced rows are logged.
+
+`BuyCost` and `SellCost` are what `Game.Simulation.TradeSystem.GetBestTradePriceAmongTypes` returns: a per-unit price from the resource's weight, the transport type and the city's trade balance, far below 1. The system's price cache is not saved, so it holds 0 until the simulation has run after a load, and it returns `float.MaxValue` when the selected transport types match nothing.
 
 **Workforce.** `m_Results` has six rows: `Uneducated`, `PoorlyEducated`, `Educated`, `WellEducated`, `HighlyEducated`, `Totals`. The last becomes `totals`; the others go into `by_education_level`.
 
@@ -247,7 +249,4 @@ The caller, `ChirpRequests`, owns the request file, the limit of 6 per pass and 
 
 ## Known issues
 
-- **InfoLoom's district selection can be lost.** It is restored after a normal read and after a failed recalculation, but not if reading the arrays throws. The player's panel would then show the whole city.
-- **`party` depends on the party list.** A candidate's `party` is null when no party slot has a name, even though `GetPartyName` could return a default.
-- **Trade costs always read 0** so far; see [06, Known issues](06-snapshot-schema.md#known-issues).
 - **Tag tables go stale silently.** New tags show as `tag-#<id>`. A renumbered tag would show the wrong label.

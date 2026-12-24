@@ -1,4 +1,4 @@
-# Snapshot schema (v0.12)
+# Snapshot schema (v0.13)
 
 The mod's `ExportSystem` emits JSON snapshots into each city's folder. The storytelling agent (running in the same folder, via `StorytellerDispatcher` or any Claude session opened against that folder) ingests them, diffs successive snapshots, and turns observed changes into characters, companies, places, and events.
 
@@ -13,7 +13,7 @@ This document defines the contract. The mod is the producer; the agent is the co
 - One file per snapshot.
 - `<unix-ts>` = UTC unix seconds at capture. Monotonic ordering on the filesystem.
 - Snapshots are full state, not deltas. The agent diffs.
-- The mod never deletes or rewrites past snapshots. Cleanup is the agent's concern (or a manual prune).
+- The mod never rewrites a past snapshot, and deletes snapshots older than 7 days after each export (`Snapshot/SnapshotRetention`). Anything worth keeping longer belongs in canon.
 
 ## Design principles
 
@@ -276,10 +276,10 @@ Populates the long-empty **`trade`** block and adds a new top-level **`labor`** 
   "source": "InfoLoomTwo",
   "mod_version": "1.4.2.0",
   "imports": [                        // resources flowing in, >= 1/day, desc by amount
-    { "resource": "Petrochemicals", "amount_per_day": 1820, "buy_cost": 31.4 }
+    { "resource": "Petrochemicals", "amount_per_day": 1820, "buy_cost": 0.0314 }
   ],
   "exports": [                        // resources flowing out, >= 1/day, desc by amount
-    { "resource": "Timber", "amount_per_day": 940, "sell_cost": 12.1 }
+    { "resource": "Timber", "amount_per_day": 940, "sell_cost": 0.0121 }
   ]
 },
 "labor": {                            // null when InfoLoom absent
@@ -318,11 +318,37 @@ Notes:
 - **Deferred (follow-up):** per-district demographic breakdowns and the workplaces-by-sector rollup — InfoLoom carries those on heavier `NativeList<Entity>` structures that are riskier to read reflectively.
 - **Storyteller gate:** `labor`/`trade` are usable by the storyteller only when `"infoloom"` is in `settings.json.integrations` — loaded ≠ integrated (see `template/CLAUDE.md` "Peer-mod integration gate" and `mod-effects.md`).
 
+## v0.13 — the whole budget, and whole-city demographics
+
+**`city.budget` changed shape.** It now carries city income and expenses, in total and per source. `tax_residential` is gone from the top level; residential tax revenue is `income_by_source.tax_residential`. In earlier versions `income_daily` was residential tax revenue only and `tax_residential` was the untaxed household income of uneducated workers, so neither should be compared with the v0.13 figures.
+
+```jsonc
+"budget": {
+  "income_daily": 6900,              // all income sources
+  "expenses_daily": 4100,            // all expense sources, positive
+  "income_by_source":   { "tax_residential": 4500, "tax_commercial": 1600, "fee_water": 800, … },
+  "expenses_by_source": { "service_upkeep": 3900, "loan_interest": 0, "subsidy_residential": 200, … }
+}
+```
+
+- The keys are the snake_case names of `Game.City.IncomeSource` and `Game.City.ExpenseSource`, and every source is always present, zero or not.
+  - Income: `tax_residential`, `tax_commercial`, `tax_industrial`, `fee_healthcare`, `fee_electricity`, `government_subsidy`, `fee_education`, `export_electricity`, `export_water`, `fee_parking`, `fee_public_transport`, `tax_office`, `fee_garbage`, `fee_water`, `fee_leisure`.
+  - Expenses: `subsidy_residential`, `loan_interest`, `import_electricity`, `import_water`, `export_sewage`, `service_upkeep`, `subsidy_commercial`, `subsidy_industrial`, `subsidy_office`, `import_police_service`, `import_ambulance_service`, `import_hearse_service`, `import_fire_engine_service`, `import_garbage_service`, `map_tile_upkeep`, `leisure_district_upkeep`.
+- **Period:** the trailing in-game day, which is one month on the game's calendar. The value is what was actually booked over that window, so it lags a change in tax rates or services, and in a city's first day it covers only part of one.
+- **Source:** the game's statistics (`StatisticType.Income` / `Expense`, parameter = source), which are part of the save. The budget panel instead shows `CityServiceBudgetSystem`'s current estimate, which is not saved and can be empty on a paused, freshly loaded city; the two differ slightly while the city is changing.
+
+Also in this version:
+
+- **`demographics` covers every citizen.** `sampled` equals `citizens_total` and `truncated` is always `false`. Citizens being removed (`Deleted`, `Temp`) are left out of `demographics`, `citizens_sample`, `crime` and `tourists`.
+- **`pollution.noise_hotspots` / `noise_sources`** list only buildings with noise above 0.
+- **`trade.*.buy_cost` / `sell_cost`** keep 6 decimals and are `null` when the game has no price. They are the per-unit price the game computes for moving the resource through an outside connection (from its weight and the city's trade balance), and are far below 1.
+- **`land_value.city.average`** averages the same unrounded samples as the district figures.
+
 ## The shape
 
 ```json
 {
-  "schema_version": "0.11",
+  "schema_version": "0.13",
   "snapshot_id": "snapshot-1779083749",
   "session_id": "session-1779083100",
   "session_started_at_utc": "2026-05-17T22:45:00Z",
@@ -391,11 +417,11 @@ Notes:
       "crime_count": 12,
       "crime_rate": 4
     },
-    "budget": {                      // v0.5 — income + residential tax (verified working)
-      "income_daily": 4500,
-      "tax_residential": 2200
-      // expense_daily + tax_commercial / industrial / office dropped before ship;
-      // returned 0 on cities with real activity. Need non-zero parameter to roll up.
+    "budget": {                      // v0.13 — trailing in-game day; every source present. See "v0.13" above.
+      "income_daily": 6900,
+      "expenses_daily": 4100,
+      "income_by_source":   { "tax_residential": 4500, "tax_commercial": 1600, "fee_water": 800 },
+      "expenses_by_source": { "service_upkeep": 3900, "subsidy_residential": 200, "loan_interest": 0 }
     }
   },
 
@@ -490,17 +516,21 @@ Notes:
     // "The North Yards": { "residential": 0,   "commercial": 4,  "industrial": 38, ... }
   },
 
-  "demographics": {
-    "by_age_band": null,
-    "by_education": null,
-    "by_wealth": null,
-    "tourists_count": null,
-    "commuters_count": null
+  "demographics": {                   // every citizen entity, residents or not
+    "citizens_total": 2050,
+    "sampled": 2050,                  // equals citizens_total
+    "truncated": false,               // always false
+    "flag_counts": { "AgeBit2": 1340, "Male": 981, "Tourist": 90 },  // count per CitizenFlags name
+    "avg_wellbeing": 70.4182,         // unrounded; null with no citizens
+    "avg_health": 61.0531,
+    "birthday_min": -82,              // in-game day of birth
+    "birthday_max": 78,
+    "employed": 1180                  // citizens with a workplace
   },
 
   "trade": {                          // v0.12 — populated by InfoLoom (#31); empty arrays when absent
     "imports": [
-      // { "resource": "Petrochemicals", "amount_per_day": 1820, "buy_cost": 31.4 }
+      // { "resource": "Petrochemicals", "amount_per_day": 1820, "buy_cost": 0.0314 }
     ],
     "exports": []
   },
@@ -606,10 +636,10 @@ Notes:
 - **`session_id`** = `"session-<unix-ts>"`. Set once when the mod loads (CS2 launch). Every snapshot in the same play session carries the same `session_id`. Changes only when the user fully restarts CS2.
 - **Cross-references** (e.g. `building.district_id`) always use the referenced entity's `id`. Never embed copies.
 
-## What's emitted today (v0.12)
+## What's emitted today (v0.13)
 
 - Metadata header: `schema_version`, `snapshot_id`, `session_id`, timestamps — populated.
-- `city.*` — name, money, happiness, health, tourists, attractiveness, danger, milestone, xp, zones, `churn` (incl. `moved_away_by_reason`), `social`, `budget` (income + residential tax only — see [#28](https://github.com/williamlang/city-storytelling-mod/issues/28)).
+- `city.*` — name, money, happiness, health, tourists, attractiveness, danger, milestone, xp, zones, `churn` (incl. `moved_away_by_reason`), `social`, `budget` (income and expenses, total and per source).
 - `pollution`, `land_value` — per-district + city-wide cell-grid averages sampled at building positions.
 - `crime` — per-district active-criminal counts (v0.8; reworked from v0.6's per-building accumulator).
 - `tourists` — per-district visitor counts + city total (v0.10), via `CitizenFlags.Tourist` + `CurrentBuilding`.
@@ -621,7 +651,8 @@ Notes:
 - `mods.loaded[]` — enabled code mods (v0.11), cross-referenced against `mod-effects.md`.
 - `politics` — Elections peer-mod civic state (v0.11), via `ElectionsBridge`. `null` when Elections absent.
 - `trade`, `labor` — per-resource imports/exports + workforce/age detail (v0.12), via `InfoLoomBridge`. `trade` empty / `labor` null when InfoLoom absent.
-- `demographics`, rest of `services` — still null / empty (own-ECS `demographics` carries flag counts + averages; richer breakdowns come from `labor` when InfoLoom is loaded).
+- `demographics` — citizen flag counts, average wellbeing/health and employed count over the whole city; richer breakdowns come from `labor` when InfoLoom is loaded.
+- rest of `services` — not emitted yet.
 
 Spatial data (districts, buildings, adjacency) lives in `carto/processed/` chunks — see [the Carto integration issue (#17)](https://github.com/williamlang/city-storytelling-mod/issues/17).
 
@@ -652,6 +683,7 @@ Each lands as its own commit; bump `schema_version` only if the shape of an exis
 - `0.9` — Populated the `services` block: `services.education` (per-school enrollment vs. capacity + city rollup by tier) and `services.civic_buildings` (the namable city-service roster + the `naming-requests.json` write-back channel, #40). `pollution` gained a residential split + located `noise_hotspots` / `noise_sources` so source self-noise stops being mistaken for resident suffering.
 - `0.10` — Added top-level `tourists` block: per-district visitor counts + a city total, via `CitizenFlags.Tourist` + `CurrentBuilding.m_CurrentBuilding`, binned by `CurrentDistrict` (#34 part 1). First spatial signal on visitors, who are filtered out of `citizens_sample`. Hotel occupancy + top attractions (parts 2–3) are follow-ups on the same walk.
 - `0.11` — Added top-level `mods.loaded[]` (enabled code mods CS2 reports, cross-referenced against `mod-effects.md`, #39) and `politics` (civic/political state from the Elections peer mod, read reflectively via `ElectionsBridge`, #43; `null` when Elections absent). `diff.politics` carries election transitions.
-- `0.12` — current. Populated `trade` (per-resource imports/exports with daily amounts + buy/sell costs) and added top-level `labor` (workforce by education level + age-band demographics), both from the InfoLoom peer mod (`InfoLoomBridge`, #31). `null`/empty when InfoLoom absent. Read from InfoLoom's public ECS systems, not its CSV exporter.
+- `0.12` — Populated `trade` (per-resource imports/exports with daily amounts + buy/sell costs) and added top-level `labor` (workforce by education level + age-band demographics), both from the InfoLoom peer mod (`InfoLoomBridge`, #31). `null`/empty when InfoLoom absent. Read from InfoLoom's public ECS systems, not its CSV exporter.
+- `0.13` — current. `city.budget` reshaped to total and per-source income and expenses (`tax_residential` moved into `income_by_source`, where it means tax revenue). `demographics` covers the whole city, noise lists drop silent buildings, and trade prices keep 6 decimals.
 - `1.0` — full schema implemented, used in at least one playthrough end-to-end, agent has consumed and produced grounded fiction from it.
 

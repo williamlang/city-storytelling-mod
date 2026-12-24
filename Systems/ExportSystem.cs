@@ -428,7 +428,7 @@ namespace CityStoryMod.Systems
         // workplace, school, plus followed/is_criminal flags. Households'
         // wealth tier is deferred — needs a CitizenHappinessParameterData
         // singleton join we don't do yet. See docs/snapshot-schema.md.
-        const string SchemaVersion = "0.12";
+        const string SchemaVersion = "0.13";
 
         // What Export needs back from BuildSnapshot besides the JSON itself.
         struct BuiltSnapshot
