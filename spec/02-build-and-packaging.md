@@ -210,6 +210,8 @@ The template's config with three changes, marked ★.
 | `ExternalLink` | `Type="discord" Url="https://discord.com/channels/1024242828114673724/1513346547717378209/1513346547717378209"` |
 | `ChangeLog` | Element text, markdown. Holds **only the version being published**; earlier entries are removed on each bump |
 
+The website is linked from the description because `ExternalLink` has no type for it. The publisher accepts `discord`, `github`, `youtube`, `twitch`, `twitter`, `x`, `paypal`, `patreon`, `buymeacoffee`, `kofi`, `crowdin`, `gitlab`, `gofundme` and `bluesky`, and silently drops anything else.
+
 `LongDescription`, verbatim (markdown, XML-escaped):
 
 ```xml
@@ -217,6 +219,8 @@ The template's config with three changes, marked ★.
 **Ghostwriter** is a Cities: Skylines II mod that quietly writes the story of your city in the background while you play. As you build, an LLM-driven agent observes your city's state — population, districts, buildings, pollution, churn, climate, road network, named civic buildings, all of it — and writes the story that explains it. Named characters who plausibly drive its decisions. Civic events as they happen. Ongoing narrative threads that grow with your playthrough. You stay the city's builder; the ghostwriter writes in your voice.
 
 The mod has three halves running together: a C# **sensor** that exports rich ECS state to JSON snapshots, a per-city **storytelling workspace** the agent reasons against, and an **in-game React panel** for talking to the ghostwriter without alt-tabbing CS2.
+
+See it in action at **[williamlang.github.io/city-storytelling-mod](https://williamlang.github.io/city-storytelling-mod/)**.
 
 ## What you'll need
 

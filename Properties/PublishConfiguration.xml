@@ -8,6 +8,8 @@
 
 The mod has three halves running together: a C# **sensor** that exports rich ECS state to JSON snapshots, a per-city **storytelling workspace** the agent reasons against, and an **in-game React panel** for talking to the ghostwriter without alt-tabbing CS2.
 
+See it in action at **[williamlang.github.io/city-storytelling-mod](https://williamlang.github.io/city-storytelling-mod/)**.
+
 ## What you'll need
 
 A way for the mod to talk to a language model. Several options — pick what fits your setup:
