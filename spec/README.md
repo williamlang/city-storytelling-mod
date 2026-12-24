@@ -54,6 +54,6 @@ The rest was checked against the source by reading, not by rebuilding: everythin
 
 ## Baseline
 
-Mod version 0.8.0, snapshot schema v0.13, described as of 2026-12-24. The rebuild checks above were made against commit `7d973bf`, before the fixes that followed it.
+Mod version 0.9.0, snapshot schema v0.13, described as of 2026-12-24. The rebuild checks above were made against commit `7d973bf`, before the fixes that followed it.
 
 When the code changes, update the matching file here in the same commit. If the two disagree, the code is right and the spec has a bug.

@@ -47,21 +47,25 @@ Ghostwriter is MIT-licensed. Source, issue tracker, and developer docs at github
   <Tag Value="Code Mod" />
   <Thumbnail Value="Properties/Thumbnail.png" />
   <AccessLevel Value="Public" />
-  <ModVersion Value="0.8.0" />
+  <ModVersion Value="0.9.0" />
   <GameVersion Value="1.7.*" />
   <Dependency Id="87428" />
   <ExternalLink Type="github" Url="https://github.com/williamlang/city-storytelling-mod" />
   <ExternalLink Type="discord" Url="https://discord.com/channels/1024242828114673724/1513346547717378209/1513346547717378209" />
   <ChangeLog>
-**0.8.0** &#8212; A sturdier ghostwriter.
+**0.9.0** &#8212; Sharper facts, safer stories.
 
-* **Chat remembers the conversation.** Follow-up messages in the panel continue from what was just said instead of starting cold. Clearing the chat or switching provider, model, or city starts fresh. API providers only, not Ollama.
-* **Fewer failed runs.** Rate limits, overloaded servers, and dropped connections are retried automatically on Anthropic, OpenAI, and Gemini. Timeouts are now reported as timeouts.
-* **No more half-written files.** A reply cut off by the output limit is no longer saved as an empty or truncated file. The ghostwriter also edits and appends to story files now, rather than rewriting them whole.
-* **Safer after game updates.** If Carto has not been updated since the last game patch, Ghostwriter pauses its automatic map exports instead of risking a crash when you start or load a city. The Refresh map button still works.
-* **Fixed:** the first snapshot after loading a save no longer reports changes against the previously loaded save.
-* **Fixed:** a new city whose first map export did not finish now retries it on the next load.
-* **Fixed:** a blocked Gemini response is reported as a refusal instead of an error.
-* The default Anthropic model for new installs is now `claude-opus-5-5`, with a longer reply limit.
+* **Stories stay with their city.** Loading another city from the pause menu or with quickload could be mistaken for a rename and move the first city's story folder. Ghostwriter now keeps track of which city is loaded.
+* **Real budget numbers.** The ghostwriter sees your city's full daily income and expenses, broken down by source, instead of a single tax figure.
+* **Whole-city demographics.** Cities with more than 5,000 citizens are now counted in full.
+* **Better map reading.** Locations are measured from the true center of the map, so clicking one in the chat takes the camera to the right place. Neighboring districts and building types are recognized more reliably.
+* **Fewer cut-off replies.** OpenAI and Gemini replies no longer have a fixed length limit, and Ollama now gets enough context to found a city. That uses more memory; if your machine runs short, lower the new **Ollama context size** option.
+* **More control over the chat.** There is a Clear chat button. With the Claude Code CLI, follow-ups always continue your own chat rather than an autonomous run, and cancelling stops everything it started.
+* **Cheaper breaks on Anthropic.** The ghostwriter's instructions stay cached for an hour instead of five minutes, so picking the chat up again after a short break costs less.
+* **Fairer active events.** Switching them on waits a full interval before the first event, and elections no longer count toward the limit of three open events.
+* **Fixed:** the founding form no longer gets stuck on "Founding", keeps your answers if a run fails, and the region you pick now shapes the setting.
+* **Fixed:** missing arrows and check marks, scroll bars, and window sizes in the panel.
+* **Fixed:** election results are reported once, and calling a runoff is no longer reported as a final result.
+* **Fixed:** saving Story settings no longer wipes a `settings.json` that has a typo in it.
   </ChangeLog>
 </Publish>

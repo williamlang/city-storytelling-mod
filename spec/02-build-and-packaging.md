@@ -32,9 +32,9 @@ Repo root, `Sdk="Microsoft.NET.Sdk"`, default globbing.
 <PropertyGroup>
   <Configurations>Debug;Release</Configurations>
   <Authors>lang14</Authors>
-  <AssemblyVersion>0.8.0.0</AssemblyVersion>
-  <FileVersion>0.8.0</FileVersion>
-  <Version>0.8.0</Version>
+  <AssemblyVersion>0.9.0.0</AssemblyVersion>
+  <FileVersion>0.9.0</FileVersion>
+  <Version>0.9.0</Version>
   <Product>Ghostwriter</Product>
   <AssemblyTitle>Ghostwriter</AssemblyTitle>
   <Description>An AI ghostwriter that turns your CS2 playthrough into a living narrative — named characters, civic events, and unfolding stories driven by what you build.</Description>
@@ -203,7 +203,7 @@ The template's config with three changes, marked ★.
 | `Tag` | `Code Mod` |
 | `Thumbnail` | `Properties/Thumbnail.png` (128 × 128 RGBA PNG) |
 | `AccessLevel` | `Public` |
-| `ModVersion` | `0.8.0` |
+| `ModVersion` | `0.9.0` |
 | `GameVersion` | `1.7.*` |
 | `Dependency` | `<Dependency Id="87428" />`: Carto, which the store then installs alongside |
 | `ExternalLink` | `Type="github" Url="https://github.com/williamlang/city-storytelling-mod"` |
