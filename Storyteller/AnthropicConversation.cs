@@ -15,11 +15,14 @@ namespace CityStoryMod.Storyteller
     // marker indices so the shared AgentLoop never sees Anthropic-specific wire
     // detail.
     //
-    // Caching: system prompt always carries an ephemeral cache_control marker
-    // (caches CLAUDE.md across back-to-back runs within 5-minute TTL). Up to 3
-    // additional markers float on the most recent tool_result messages so each
-    // hop reads cache from prior hops' tails. Oldest marker evicted when the
-    // window would exceed Anthropic's 4-marker per-request limit.
+    // Caching: system prompt always carries a cache_control marker with a
+    // 1-hour TTL, so CLAUDE.md (and the tool list ahead of it) is written to
+    // cache once and read by every run that starts within the hour — see
+    // AnthropicPromptCache for why not the 5-minute default. Up to 3
+    // additional markers (5-minute TTL) float on the most recent tool_result
+    // messages so each hop reads cache from prior hops' tails. Oldest marker
+    // evicted when the window would exceed Anthropic's 4-marker per-request
+    // limit.
     public class AnthropicConversation : Conversation
     {
         const string Endpoint = "https://api.anthropic.com/v1/messages";
@@ -32,6 +35,10 @@ namespace CityStoryMod.Storyteller
         const int MaxMessageCacheMarkers = 3;
 
         static readonly HttpClient _http = new HttpClient { Timeout = TimeSpan.FromMinutes(10) };
+
+        // Set once the API has refused the 1-hour TTL, so later conversations
+        // in this CS2 run don't each spend a request rediscovering it.
+        static volatile bool s_oneHourTtlRejected;
 
         readonly string _apiKey;
         readonly string _model;
@@ -61,13 +68,7 @@ namespace CityStoryMod.Storyteller
             if (string.IsNullOrWhiteSpace(_model))
                 throw new Exception("Model id is empty — paste one into Options first.");
 
-            _systemContent = new JArray {
-                new JObject {
-                    ["type"] = "text",
-                    ["text"] = system,
-                    ["cache_control"] = new JObject { ["type"] = "ephemeral" },
-                },
-            };
+            _systemContent = AnthropicPromptCache.SystemBlocks(system, oneHour: !s_oneHourTtlRejected);
             _toolsArray = SerializeTools(tools);
             _messages.Add(new JObject { ["role"] = "user", ["content"] = userPrompt });
 
@@ -182,6 +183,19 @@ namespace CityStoryMod.Storyteller
                 },
                 ct,
                 msg => _log.Warn($"Anthropic API: {msg}"));
+
+            // The 1-hour TTL can't be exercised without a live request, so a
+            // model or gateway that refuses it degrades to the 5-minute
+            // default instead of failing every run. DropTtl returns false the
+            // second time round, so this retries at most once.
+            if (!result.IsSuccess
+                && AnthropicPromptCache.IsTtlRejection(result.StatusCode, result.Body)
+                && AnthropicPromptCache.DropTtl(_systemContent))
+            {
+                s_oneHourTtlRejected = true;
+                _log.Warn($"Anthropic API rejected the 1-hour cache TTL ({result.Body}); using the 5-minute default until CS2 restarts.");
+                return await Post(ct);
+            }
 
             if (!result.IsSuccess)
                 throw new Exception($"Anthropic API {result.StatusCode}: {result.Body}");
