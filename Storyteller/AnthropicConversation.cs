@@ -111,50 +111,14 @@ namespace CityStoryMod.Storyteller
         // newer models reject a history whose earlier turns were altered.
         AssistantTurn CaptureAssistantTurn(JObject response)
         {
-            string stopReason = (string)response["stop_reason"];
             JArray content = response["content"] as JArray ?? new JArray();
             // An empty assistant turn can't be replayed (the API rejects empty
             // content), and a refusal carries nothing worth keeping.
             if (content.Count > 0)
                 _messages.Add(new JObject { ["role"] = "assistant", ["content"] = content.DeepClone() });
 
-            StringBuilder text = new StringBuilder();
-            List<ToolCall> calls = new List<ToolCall>();
-            foreach (JToken block in content)
-            {
-                string type = (string)block["type"];
-                if (type == "text")
-                {
-                    text.Append((string)block["text"]);
-                }
-                else if (type == "tool_use")
-                {
-                    calls.Add(new ToolCall {
-                        Id = (string)block["id"],
-                        Name = (string)block["name"],
-                        Input = (JObject)block["input"],
-                    });
-                }
-            }
-
-            TurnStop stop =
-                stopReason == "max_tokens" ? TurnStop.MaxTokens :
-                stopReason == "refusal" ? TurnStop.Refusal :
-                TurnStop.Normal;
-
-            // A max_tokens stop can leave a tool_use block in the content. It
-            // still needs a tool_result on the next request (the API rejects an
-            // unanswered tool_use), so the turn stays open; AgentLoop answers
-            // the cut-off call with an error instead of running it.
-            bool awaitsTools = calls.Count > 0
-                && (stopReason == "tool_use" || stopReason == "max_tokens");
-
-            return BuildTurn(
-                text.ToString(),
-                calls,
-                awaitsTools,
-                ParseUsage(response["usage"] as JObject),
-                stop);
+            ParsedResponse parsed = AnthropicResponse.Parse(response);
+            return BuildTurn(parsed.Text, parsed.Calls, parsed.AwaitsTools, parsed.Usage, parsed.Stop);
         }
 
         async Task<JObject> Post(CancellationToken ct)
@@ -241,18 +205,6 @@ namespace CityStoryMod.Storyteller
                 });
             }
             return result;
-        }
-
-        static TokenUsage ParseUsage(JObject u)
-        {
-            if (u == null) return default;
-            return new TokenUsage
-            {
-                InputTokens = u["input_tokens"]?.Value<int>() ?? 0,
-                CacheReadTokens = u["cache_read_input_tokens"]?.Value<int>() ?? 0,
-                CacheWriteTokens = u["cache_creation_input_tokens"]?.Value<int>() ?? 0,
-                OutputTokens = u["output_tokens"]?.Value<int>() ?? 0,
-            };
         }
     }
 }

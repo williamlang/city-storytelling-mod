@@ -18,10 +18,10 @@ namespace CityStoryMod.Storyteller
     // A conversation that already ran (see Conversation.CanResume) skips
     // SendInitial and continues with SendUserMessage instead.
     //
-    // Two abnormal stops are handled here rather than treated as "done": a
-    // refusal ends the run as a failure without running that turn's tools,
-    // and an output-cap cutoff has its incomplete tool call answered with an
-    // error (ToolTurn) so the model retries in smaller pieces.
+    // Abnormal stops are handled here rather than treated as "done": a refusal
+    // or an unusable reply ends the run as a failure without running that
+    // turn's tools, and an output-cap cutoff has its incomplete tool call
+    // answered with an error (ToolTurn) so the model retries in smaller pieces.
     //
     // Two entry points: RunCommandAsync loads the user prompt from a slash
     // command file under .claude/commands/, while RunPromptAsync uses a raw
@@ -63,9 +63,8 @@ namespace CityStoryMod.Storyteller
 
             string command = File.ReadAllText(commandPath);
             string snapshotHint = DescribeLatestSnapshot(cityDirFull);
-            string userPrompt = $"{command}\n\n---\n\n{snapshotHint}";
-            if (!string.IsNullOrWhiteSpace(promptSuffix))
-                userPrompt += $"\n\n---\n\n{promptSuffix}";
+            // Commands run from here take no arguments.
+            string userPrompt = CommandPrompt.Compose(command, "", snapshotHint, promptSuffix);
             return RunPromptAsync(conv, cityDir, userPrompt, log, ct);
         }
 
@@ -99,7 +98,7 @@ namespace CityStoryMod.Storyteller
 
             int hop = 0;
             int truncatedInARow = 0;
-            for (; hop < MaxHops; hop++)
+            for (; ; hop++)
             {
                 ct.ThrowIfCancellationRequested();
 
@@ -109,6 +108,14 @@ namespace CityStoryMod.Storyteller
                     // tool call off mid-argument.
                     log.Warn($"Hop {hop}: the model declined the request; ending run.");
                     return RunResult.Failed("The model declined this request, so the run stopped. Files written before that point were kept.")
+                        .WithFilesWritten(tools.FilesWritten)
+                        .WithUsage(conv.TotalUsage);
+                }
+
+                if (turn.Stop == TurnStop.Failed)
+                {
+                    log.Warn($"Hop {hop}: no usable reply ({turn.StopDetail}); ending run.");
+                    return RunResult.Failed($"The model didn't return a usable reply ({turn.StopDetail}), so the run stopped. Files written before that point were kept.")
                         .WithFilesWritten(tools.FilesWritten)
                         .WithUsage(conv.TotalUsage);
                 }
@@ -129,7 +136,9 @@ namespace CityStoryMod.Storyteller
                     truncatedInARow = 0;
                 }
 
-                if (!turn.RequiresToolResponse) break;
+                // The reply to the last allowed round still gets the checks
+                // above before the loop ends.
+                if (!turn.RequiresToolResponse || hop >= MaxHops) break;
 
                 List<ToolResult> results = ToolTurn.Execute(turn, tools.Execute, msg => log.Warn(msg));
 
@@ -148,17 +157,18 @@ namespace CityStoryMod.Storyteller
             // here and risk drifting from the per-turn values.
             TokenUsage totalUsage = conv.TotalUsage;
             log.Info($"Token totals: input={totalUsage.InputTokens} (cache read={totalUsage.CacheReadTokens}, write={totalUsage.CacheWriteTokens}), output={totalUsage.OutputTokens}");
-            if (hop >= MaxHops)
+            // Only a reply still asking for tools was stopped by the cap.
+            if (turn.RequiresToolResponse)
             {
                 log.Warn($"Hop cap ({MaxHops}) reached; ending run.");
                 return RunResult.Ok(tools.FilesWritten)
-                    .WithMessage($"Hop cap reached after {hop} hops")
+                    .WithMessage($"The run stopped after {MaxHops} rounds of file work, so it may be unfinished. Files written up to then were kept.")
                     .WithUsage(totalUsage);
             }
             log.Info($"Run complete: {tools.FilesWritten} file(s) written across {hop + 1} hop(s).");
             RunResult done = RunResult.Ok(tools.FilesWritten).WithUsage(totalUsage);
             return turn.Stop == TurnStop.MaxTokens
-                ? done.WithMessage("The model's final reply was cut off at the output-token limit.")
+                ? done.WithMessage("The last reply was cut off because it reached the model's length limit.")
                 : done;
         }
 

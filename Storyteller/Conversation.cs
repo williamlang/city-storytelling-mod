@@ -80,8 +80,8 @@ namespace CityStoryMod.Storyteller
 
         // A conversation can take another user turn only if the last response
         // closed its turn cleanly (no tool calls left unanswered — providers
-        // reject a history with dangling tool calls — and not cut off or
-        // refused, where the history may be missing its final assistant turn)
+        // reject a history with dangling tool calls — and not cut off,
+        // refused or unusable, where the history may be missing its final assistant turn)
         // and the transcript is still within budget.
         public bool CanResume =>
             Started
@@ -97,7 +97,8 @@ namespace CityStoryMod.Storyteller
             IReadOnlyList<ToolCall> toolCalls,
             bool requiresToolResponse,
             TokenUsage usage,
-            TurnStop stop = TurnStop.Normal)
+            TurnStop stop = TurnStop.Normal,
+            string stopDetail = null)
         {
             TotalUsage += usage;
             Started = true;
@@ -111,6 +112,7 @@ namespace CityStoryMod.Storyteller
                 RequiresToolResponse = requiresToolResponse,
                 Usage = usage,
                 Stop = stop,
+                StopDetail = stopDetail,
             };
             AssistantTurnCompleted?.Invoke(turn);
             return turn;
@@ -142,6 +144,9 @@ namespace CityStoryMod.Storyteller
         // Why the model stopped, normalized across providers. Anything other
         // than Normal means the turn's content can't be taken at face value.
         public TurnStop Stop;
+
+        // The provider's own reason, set when Stop is Failed.
+        public string StopDetail;
     }
 
     public enum TurnStop
@@ -157,6 +162,10 @@ namespace CityStoryMod.Storyteller
         // The provider's safety layer declined or blocked the response. None
         // of the turn's tool calls should run.
         Refusal,
+
+        // The provider produced no usable reply (an empty response, a tool
+        // call it couldn't form). None of the turn's tool calls should run.
+        Failed,
     }
 
     public class ToolCall

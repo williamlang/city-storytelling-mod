@@ -13,6 +13,7 @@ How a storyteller run is started, routed, looped, retried and reported. The per-
 | `ToolSchemas.cs` | The tool list sent to the model | yes |
 | `ToolExecutor.cs` | Runs the tools against the city folder | yes |
 | `ToolTurn.cs` | Decides which calls of a turn are safe to run | yes |
+| `CommandPrompt.cs` | Builds the user prompt for an inlined slash command | yes |
 | `HttpRetry.cs` | `HttpRetry`, `HttpResult` | yes |
 
 "Pure" files are compiled straight into the test project ([02](02-build-and-packaging.md)). They must not reference `Colossal.*`, `Game.*`, `Unity.*` or `UnityEngine.*`; that is why they take logging callbacks instead of an `ILog`. JSON is `Newtonsoft.Json.Linq` throughout.
@@ -70,7 +71,7 @@ public abstract class Conversation
 
     protected AssistantTurn BuildTurn(
         string textContent, IReadOnlyList<ToolCall> toolCalls, bool requiresToolResponse,
-        TokenUsage usage, TurnStop stop = TurnStop.Normal);
+        TokenUsage usage, TurnStop stop = TurnStop.Normal, string stopDetail = null);
 
     public void NotifyToolResults(IReadOnlyList<ToolResult> results);
 }
@@ -82,9 +83,10 @@ public class AssistantTurn          // public fields
     public bool RequiresToolResponse;
     public TokenUsage Usage;
     public TurnStop Stop;
+    public string StopDetail;       // the provider's reason, set when Stop is Failed
 }
 
-public enum TurnStop { Normal, MaxTokens, Refusal }
+public enum TurnStop { Normal, MaxTokens, Refusal, Failed }
 
 public class ToolCall   { public string Id; public string Name; public JObject Input; }
 public class ToolResult { public string ToolUseId; public string Content; public bool IsError; }
@@ -114,7 +116,7 @@ Subclasses hold the provider's native message history and never build an `Assist
 
 `NotifyToolResults` raises `ToolResultsRecorded`. `AgentLoop` calls it; subclasses don't.
 
-`TurnStop` meanings: `Normal` is a finished turn or a hand-off to tools. `MaxTokens` means the output cap cut generation off, so the last tool call may hold incomplete arguments that still parse as JSON. `Refusal` means the provider declined or blocked, and none of the turn's tool calls may run.
+`TurnStop` meanings: `Normal` is a finished turn or a hand-off to tools. `MaxTokens` means the output cap cut generation off, so the last tool call may hold incomplete arguments that still parse as JSON. `Refusal` means the provider declined or blocked, and none of the turn's tool calls may run. `Failed` means the provider produced no usable reply, and none may run either.
 
 `TotalUsage` spans the conversation's whole life. A resumed chat therefore reports the running total of the chat, not of the latest prompt.
 
@@ -282,7 +284,7 @@ public static class AgentLoop
 
 ### Command prompts
 
-`RunCommandAsync` reads `<cityDir>/.claude/commands/<commandName>.md`. If it doesn't exist: `Failed($"Missing command file: {fullPath}")`. The user prompt is the whole file, YAML frontmatter included and nothing substituted, followed by a snapshot hint and the optional suffix:
+`RunCommandAsync` reads `<cityDir>/.claude/commands/<commandName>.md`. If it doesn't exist: `Failed($"Missing command file: {fullPath}")`. The user prompt is the whole file, YAML frontmatter included, followed by a snapshot hint and the optional suffix. `CommandPrompt.Compose(command, arguments, snapshotHint, suffix)` builds it, replacing every `$ARGUMENTS` in the command text with the arguments. Claude Code does that itself when it expands a command; here the mod has to. `AgentLoop` passes no arguments, so the placeholder is removed, and command files must read sensibly without it. The suffix is not substituted.
 
 ```
 <command file text>
@@ -314,18 +316,22 @@ The system prompt is the full text of `<cityDir>/CLAUDE.md` and nothing else. On
 ```
 turn = conv.Started ? SendUserMessage(prompt) : SendInitial(system, prompt, ToolSchemas.Default)
 hop = 0; truncatedInARow = 0
-for (; hop < 50; hop++)
+for (;; hop++)
     throw if cancelled
     if turn.Stop == Refusal:   return Failed(REFUSED)  + files written + usage
+    if turn.Stop == Failed:    return Failed(UNUSABLE) + files written + usage
     if turn.Stop == MaxTokens:
         truncatedInARow++
         if truncatedInARow >= 3: return Failed(CUT_OFF) + files written + usage
     else truncatedInARow = 0
-    if !turn.RequiresToolResponse: break
+    if !turn.RequiresToolResponse or hop >= 50: break
     results = ToolTurn.Execute(turn, tools.Execute, warn)
     conv.NotifyToolResults(results)
     turn = conv.SendToolResults(results)
+capped = turn.RequiresToolResponse
 ```
+
+The reply to the 50th round gets the same checks as any other. Only a reply that still asks for tools counts as capped.
 
 A resumed conversation already carries the system prompt and tool list, so edits to `CLAUDE.md` don't reach a chat until it starts fresh.
 
@@ -334,8 +340,9 @@ Results, all carrying `conv.TotalUsage` and `tools.FilesWritten`:
 | Ending | Result |
 |---|---|
 | Normal | `Ok`, no message |
-| Final text reply cut off (`MaxTokens`, no tool calls) | `Ok`, message `The model's final reply was cut off at the output-token limit.` |
-| `hop` reached 50 | `Ok`, message `Hop cap reached after 50 hops`. The last response's tool calls are logged, not run |
+| Final text reply cut off (`MaxTokens`, no tool calls) | `Ok`, message `The last reply was cut off because it reached the model's length limit.` |
+| Capped: the 51st response still asks for tools | `Ok`, message `The run stopped after 50 rounds of file work, so it may be unfinished. Files written up to then were kept.` Its tool calls are logged, not run |
+| `Failed` turn | `Failed`, `The model didn't return a usable reply (<StopDetail>), so the run stopped. Files written before that point were kept.` |
 | Refusal | `Failed`, `The model declined this request, so the run stopped. Files written before that point were kept.` |
 | 3 cut-offs in a row | `Failed`, `The model's output was cut off at the output-token limit 3 times in a row, so the run stopped. Files written before that point were kept.` |
 | Exception from the provider | propagates to the dispatcher, which turns it into `Failed` |
@@ -457,15 +464,17 @@ public class ToolExecutor
 
 ### Path guard
 
-Every `path` argument goes through these checks, in order:
+This is the boundary that keeps the model inside the city folder. Every `path` argument goes through these checks, in order, and each failure is a plain `Exception` with a message for the model:
 
 1. Null or empty → throw `Path is empty.`
-2. Strip all leading `/` and `\`. Empty now → throw `Path is empty.`
-3. `Path.IsPathRooted` → throw `Path must be relative to the city dir.`
-4. Contains `..` anywhere → throw `Path may not contain '..'.`
-5. `full = Path.GetFullPath(Path.Combine(cityDir, relative))`. If it doesn't start with the city dir (ordinal) → throw `Path escapes the city dir.`
+2. Starts with two separators (`/` or `\` in any mix): a UNC share or a `\\?\` / `\\.\` device path → throw `Path must be relative to the city dir.`
+3. Strip leading `/` and `\`. Empty now → throw `Path is empty.`
+4. Contains `:` → throw. This covers drive paths, drive-relative `C:foo` and NTFS alternate data streams.
+5. Contains a control character or `< > " | * ?` → throw.
+6. Split on both `/` and `\`; empty and `.` segments are skipped. A segment that is exactly `..` → throw `Path may not contain '..' segments.` A segment ending in a dot or a space → throw, because Windows strips them and `.. ` would mean something else than it says. A segment whose part before the first dot (trailing spaces ignored) is a device name (`CON`, `PRN`, `AUX`, `NUL`, `CONIN$`, `CONOUT$`, `COM0`–`COM9`, `LPT0`–`LPT9`, superscript digits included) → throw. `wait..md` is allowed.
+7. `full = Path.GetFullPath(Path.Combine(cityDir, relative))`. Unless `IsInside(cityDir, full)` → throw `Path escapes the city dir.` `IsInside` (public, static) is true when `full` equals the folder or starts with it plus a separator, ordinal, so a sibling such as `<city>-old` is outside. The stored city dir has no trailing separator.
 
-Step 2 exists because small local models write `/sessions/foo.md` as if the city folder were the root. `C:\foo` still fails step 3.
+A single leading slash is forgiven because small local models write `/sessions/foo.md` as if the city folder were the root.
 
 `content`, `old_string` and `new_string` must be present and be JSON strings, otherwise throw `Missing required string argument '<name>'.` An empty string is valid. Without this check a call with no `content` would save an empty file over real canon.
 
@@ -496,7 +505,17 @@ Every line of `list_dir` and `glob`, the last included, ends with `Environment.N
 6. A second match, searching from the end of the first → throw `old_string matches more than one place in <path>. Include more surrounding text so it is unique.`
 7. Replace and save. A failed edit leaves the file and `FilesWritten` untouched.
 
-**`glob`**: a pattern containing `..` → throw `Pattern may not contain '..'.` If it contains `**`, search all directories, else only the named one. Remove every `**/`, then turn any remaining `**` into `*`, and call `Directory.GetFiles(cityDir, pattern, option)`. So `sessions/**/*.md` searches `sessions/*.md` recursively from `sessions`.
+**`glob`**: the pattern can't be passed to `GetFullPath`, so it is split and guarded in parts. In order:
+
+1. `pattern` missing or not a string → `Missing required string argument 'pattern'.`
+2. Starts with two separators → throw. Turn `\` into `/` and strip leading slashes.
+3. If it contains `**`, search all directories, else only the named one. Remove every `**/`, then turn any remaining `**` into `*`.
+4. Split at the last `/` into a directory and a name. Empty name → throw. `*` or `?` in the directory → throw, naming `**/` as the alternative.
+5. The name may not contain `:`, control characters or `< > " |`, and passes the segment checks of path-guard step 6.
+6. The directory, when there is one, goes through the whole path guard. A directory that doesn't exist gives `(no matches)`.
+7. `Directory.GetFiles(directory, name, option)`.
+
+So `sessions/**/*.md` searches `*.md` recursively under `sessions`.
 
 **`wizard_done`**: `QuickstartConfig.NormalizeWizardDone(input)` returns compact JSON with exactly the keys `city_name`, `region`, `founded`, `premise`, each the trimmed string value or `""` when missing or null. The result goes into a static slot with `Interlocked.Exchange`; `TakePendingWizardDone` exchanges it back to null. It is static because the executor is per run and the panel holds no reference to it; one slot is enough because runs don't overlap. The panel drains it every frame. This is the fast path only: `bootstrapped: true` in the city's `settings.json` is the authoritative completion signal, and on the CLI path this tool doesn't exist.
 
@@ -549,7 +568,7 @@ public static class HttpRetry
 }
 ```
 
-Used by the Anthropic, OpenAI and Gemini conversations. Ollama doesn't use it ([14](14-llm-providers.md)). A run is dozens of sequential requests, so one 429 would otherwise throw away every hop before it.
+Used by the Anthropic, OpenAI and Gemini conversations. Ollama calls it with `maxRetries: 0`, only for the timeout handling ([14](14-llm-providers.md)). A run is dozens of sequential requests, so one 429 would otherwise throw away every hop before it.
 
 Each attempt (`attempt` starts at 0, at most `maxRetries` + 1 requests):
 
@@ -602,21 +621,22 @@ If `retry-after-ms` parses, `retry-after` isn't consulted, even when the first i
 - No match throws a message containing `not found`; two matches, `more than one`; missing file, `File not found`; empty `old_string`, `empty`; equal strings, `identical`. The file is unchanged each time.
 - LF input against a CRLF file matches and keeps CRLF: `line one\r\nline two\r\nline three\r\n` with `line one\nline two` → `first\nsecond` gives `first\r\nsecond\r\nline three\r\n`.
 - `edit_file` on `../outside.md` throws.
+- `write_file` accepts `wait..md`, `stories/and then...there.md`, `/canon/city.md` and `./canon/city.md`.
+- `write_file` throws a plain `Exception` and writes nothing for: `..`, `../outside.md`, `canon\..\..\outside.md`, `/../outside.md`, `.. /outside.md`, `canon/.../outside.md`, `canon./city.md`, `canon/city.md ` (trailing space), `C:\Windows\win.ini`, `C:outside.md`, `canon/city.md:hidden`, `\\server\share\a.md`, `//server/share/a.md`, `\\?\C:\a.md`, `\\.\pipe\a`, `NUL`, `canon/con.md`, `COM1 .txt`, `canon/a*.md`, a name with a NUL character.
+- `IsInside` accepts the folder and its files and rejects `<folder>-old\a.md`.
+- `glob` finds `canon/city.md` for `canon/*.md`, `/canon/*.md`, `canon\*.md`, `canon/**/*.md` and `**/*.md`; `nope/*.md` gives `(no matches)`; `../*`, `canon/../../*`, `.**/./*`, `..`, `C:/*`, `C:*`, `//server/share/*`, `canon/*/a.md`, `canon/`, `a|b`, an empty and a missing pattern all throw a plain `Exception`.
+- `CommandPrompt.Compose` replaces `$ARGUMENTS` with the arguments, or removes it when there are none, and leaves the suffix alone.
 - `append_file` adds to an existing file, and creates a missing file with its directories. `write_file` then `append_file` builds one file.
 - `write_file` without `content` throws a message containing `content` and leaves the existing file alone. `content: ""` writes an empty file.
 - Every name in `ToolSchemas.Default`, run with an empty input object, either succeeds or throws something not containing `Unknown tool`.
 
 `ToolTurn`: a normal turn runs every call in order with ids preserved. A `MaxTokens` turn with calls a and b runs a only, returns two results, b's content equals `TruncatedCallMessage`, and there is one warning naming b's tool. A `MaxTokens` turn with one call runs nothing. `TruncatedCallMessage` mentions `append_file` and `edit_file`. A throwing first call gives `Error: <message>` and the second still runs.
 
-`Conversation`, through a minimal subclass whose `Send*` methods call `BuildTurn`: not resumable before the first turn. Resumable after a clean one. Not resumable while tool calls are outstanding, after `MaxTokens` or `Refusal`, over the budget, or with a budget of 0. It becomes resumable again once a later turn closes cleanly. Usage 100 + 5000 + 300 + 40 gives `LastContextTokens` 5440.
+`Conversation`, through a minimal subclass whose `Send*` methods call `BuildTurn`: not resumable before the first turn. Resumable after a clean one. Not resumable while tool calls are outstanding, after `MaxTokens`, `Refusal` or `Failed`, over the budget, or with a budget of 0. It becomes resumable again once a later turn closes cleanly. Usage 100 + 5000 + 300 + 40 gives `LastContextTokens` 5440.
 
 ## Known issues
 
 - **The `clearMessages` trigger doesn't reset the session.** It only wipes the visible chat; `ResetSession` runs only through `ClearChatHistory` (save-load, rename). Nothing in the panel calls the trigger today ([16](16-panel-bridge.md)), but a clear button wired to it would leave the next prompt continuing the old conversation. Comments in the original say a chat clear resets the session.
-- **`$ARGUMENTS` reaches the model as literal text.** On API providers a command file is inlined with nothing substituted, so an autonomous `/story-driven` shows the placeholder where the command file expects an optional focus.
 - **Success messages are never shown.** The panel shows `RunResult.Message` only for failures, so "Hop cap reached" and "final reply was cut off" reach nobody.
-- **The hop cap also catches a run that finished on its last allowed turn.** If the 51st response is plain text, the run is still reported as capped.
 - **A completion can be lost.** `IsRunning` turns false when the task ends, before `Tick` drains it. A `Start` in that gap replaces the task: `RunFinished` never fires for the first run and its token source isn't disposed. The window is within one frame.
 - **`Failed(ex.ToString())` puts a full stack trace in the panel's error slot** for any provider exception.
-- **`glob` doesn't use the path guard.** `..` is rejected, but a leading `/`, a rooted pattern or a missing `pattern` surfaces as a raw .NET exception message.
-- **Any `..` in a path is rejected**, including a legitimate name such as `wait..md`.

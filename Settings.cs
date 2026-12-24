@@ -156,6 +156,13 @@ namespace CityStoryMod
         [SettingsUIHideByCondition(typeof(Settings), nameof(IsOllamaProvider), invert: true)]
         public string OllamaBaseUrl { get; set; }
 
+        // Context window requested from Ollama (num_ctx). The system prompt
+        // alone is about 24k tokens, more than Ollama allows by default on
+        // most machines, and it truncates without saying so.
+        [SettingsUISlider(min = 8192, max = 262144, step = 8192, scalarMultiplier = 1, unit = "")]
+        [SettingsUIHideByCondition(typeof(Settings), nameof(IsOllamaProvider), invert: true)]
+        public int OllamaContextTokens { get; set; }
+
         [SettingsUIHidden]
         public bool IsOllamaProvider => Provider == LlmProvider.Ollama;
 
@@ -190,6 +197,7 @@ namespace CityStoryMod
             RevealApiKey = false;
             Model = "claude-opus-5-5";
             OllamaBaseUrl = "http://localhost:11434";
+            OllamaContextTokens = 32768;
             ShowToolCalls = false;
         }
 

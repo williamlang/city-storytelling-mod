@@ -1,13 +1,14 @@
 using System;
 using System.IO;
 using System.Text;
+using System.Text.RegularExpressions;
 using Newtonsoft.Json.Linq;
 
 namespace CityStoryMod.Storyteller
 {
     // Executes the file/dir tools the agent calls. All paths are resolved against
-    // the city dir; absolute paths, .. traversal, and any resolved path that
-    // escapes the city root are rejected. State is per-run — instantiate one per
+    // the city dir; absolute paths, .. traversal, Windows path tricks and any
+    // resolved path that escapes the city root are rejected. State is per-run — instantiate one per
     // AgentLoop invocation.
     public class ToolExecutor
     {
@@ -31,7 +32,8 @@ namespace CityStoryMod.Storyteller
 
         public ToolExecutor(string cityDir)
         {
-            _cityDirFull = Path.GetFullPath(cityDir);
+            _cityDirFull = Path.GetFullPath(cityDir)
+                .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
         }
 
         // Returns the tool's textual result. Throws on bad input — the AgentLoop
@@ -107,19 +109,7 @@ namespace CityStoryMod.Storyteller
                     return sb.Length == 0 ? "(empty)" : sb.ToString();
                 }
                 case "glob":
-                {
-                    string pattern = (string)input["pattern"];
-                    if (pattern.Contains("..")) throw new Exception("Pattern may not contain '..'.");
-                    SearchOption opt = pattern.Contains("**") ? SearchOption.AllDirectories : SearchOption.TopDirectoryOnly;
-                    string flatPattern = pattern.Replace("**/", "").Replace("**", "*");
-                    StringBuilder sb = new StringBuilder();
-                    foreach (string f in Directory.GetFiles(_cityDirFull, flatPattern, opt))
-                    {
-                        string rel = f.Substring(_cityDirFull.Length).TrimStart(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-                        sb.AppendLine(rel.Replace(Path.DirectorySeparatorChar, '/'));
-                    }
-                    return sb.Length == 0 ? "(no matches)" : sb.ToString();
-                }
+                    return Glob(RequireString(input, "pattern"));
                 case "wizard_done":
                 {
                     string payload = QuickstartConfig.NormalizeWizardDone(input);
@@ -142,24 +132,104 @@ namespace CityStoryMod.Storyteller
             return (string)token;
         }
 
-        // Reject absolute paths, .. traversal, and any resolved path that escapes
-        // the city dir. Tolerate a leading '/' or '\' (small local models like
+        // The pattern can't go through GetFullPath (wildcards are illegal
+        // there), so its directory part is guarded like any path and only the
+        // last segment is left to the file system to match.
+        string Glob(string pattern)
+        {
+            if (IsUncOrDevice(pattern)) throw new Exception("Pattern must be relative to the city dir.");
+            pattern = pattern.Replace('\\', '/').TrimStart('/');
+            SearchOption opt = pattern.Contains("**") ? SearchOption.AllDirectories : SearchOption.TopDirectoryOnly;
+            pattern = pattern.Replace("**/", "").Replace("**", "*");
+
+            int slash = pattern.LastIndexOf('/');
+            string dir = slash < 0 ? "" : pattern.Substring(0, slash);
+            string name = pattern.Substring(slash + 1);
+            if (name.Length == 0)
+                throw new Exception("Pattern must end in a file name or wildcard, e.g. 'canon/*.md'.");
+            if (dir.IndexOfAny(new[] { '*', '?' }) >= 0)
+                throw new Exception("Wildcards are only supported in the last part of a pattern, or as '**/'. E.g. 'sessions/**/*.md'.");
+            if (name.IndexOf(':') >= 0 || HasIllegalChar(name, allowWildcards: true))
+                throw new Exception("Pattern contains a character that isn't allowed in a file name.");
+            CheckSegment(name);
+
+            string root = dir.Length == 0 ? _cityDirFull : ResolveSafePath(dir);
+            if (!Directory.Exists(root)) return "(no matches)";
+
+            StringBuilder sb = new StringBuilder();
+            foreach (string f in Directory.GetFiles(root, name, opt))
+            {
+                string rel = f.Substring(_cityDirFull.Length).TrimStart(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                sb.AppendLine(rel.Replace(Path.DirectorySeparatorChar, '/'));
+            }
+            return sb.Length == 0 ? "(no matches)" : sb.ToString();
+        }
+
+        // This is the boundary that keeps the model inside the city dir. It
+        // rejects anything Windows might read as another place than the text
+        // says, then checks where the path resolved to.
+        //
+        // One leading '/' or '\' is tolerated: small local models like
         // llama3.1:8b tend to write paths POSIX-style as if the city dir were
-        // root, e.g. "/sessions/foo.md" instead of "sessions/foo.md"); strip
-        // any leading separators before validating. Windows-drive prefixes
-        // ("C:\foo") still fail the IsPathRooted check after trimming, so the
-        // safety property is preserved.
+        // root, e.g. "/sessions/foo.md" instead of "sessions/foo.md".
         string ResolveSafePath(string relative)
         {
             if (string.IsNullOrEmpty(relative)) throw new Exception("Path is empty.");
+            if (IsUncOrDevice(relative)) throw new Exception("Path must be relative to the city dir.");
             relative = relative.TrimStart('/', '\\');
             if (string.IsNullOrEmpty(relative)) throw new Exception("Path is empty.");
-            if (Path.IsPathRooted(relative)) throw new Exception("Path must be relative to the city dir.");
-            if (relative.Contains("..")) throw new Exception("Path may not contain '..'.");
+            // ':' covers drive letters, drive-relative "C:foo" and NTFS
+            // alternate data streams; no file name can contain it.
+            if (relative.IndexOf(':') >= 0)
+                throw new Exception("Path must be relative to the city dir and may not contain ':'.");
+            if (HasIllegalChar(relative, allowWildcards: false))
+                throw new Exception("Path contains a character that isn't allowed in a file name.");
+            foreach (string segment in relative.Split('/', '\\'))
+                CheckSegment(segment);
+
             string full = Path.GetFullPath(Path.Combine(_cityDirFull, relative));
-            if (!full.StartsWith(_cityDirFull, StringComparison.Ordinal))
-                throw new Exception("Path escapes the city dir.");
+            if (!IsInside(_cityDirFull, full)) throw new Exception("Path escapes the city dir.");
             return full;
         }
+
+        // Compares whole path components, so a sibling such as "<city>-old"
+        // doesn't count as inside "<city>".
+        public static bool IsInside(string root, string full)
+            => string.Equals(full, root, StringComparison.Ordinal)
+                || full.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.Ordinal);
+
+        // Two leading separators: a UNC share, or a \\?\ or \\.\ device path.
+        static bool IsUncOrDevice(string path)
+            => path.Length > 1 && (path[0] == '/' || path[0] == '\\') && (path[1] == '/' || path[1] == '\\');
+
+        static bool HasIllegalChar(string path, bool allowWildcards)
+        {
+            foreach (char c in path)
+            {
+                if (c < ' ' || c == '<' || c == '>' || c == '"' || c == '|') return true;
+                if (!allowWildcards && (c == '*' || c == '?')) return true;
+            }
+            return false;
+        }
+
+        static void CheckSegment(string segment)
+        {
+            if (segment.Length == 0 || segment == ".") return;
+            if (segment == "..") throw new Exception("Path may not contain '..' segments.");
+            // Windows drops trailing dots and spaces, so ".. " or "..." can
+            // name a different place than they appear to.
+            char last = segment[segment.Length - 1];
+            if (last == '.' || last == ' ')
+                throw new Exception("Path segments may not end in a dot or a space.");
+            // Device names stay devices with an extension on some Windows
+            // versions; reading "CON.md" would hang the run.
+            string stem = segment.Split('.')[0].TrimEnd(' ');
+            if (DeviceName.IsMatch(stem))
+                throw new Exception($"'{segment}' is a reserved Windows device name; use another name.");
+        }
+
+        static readonly Regex DeviceName = new Regex(
+            @"^(CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|(COM|LPT)[0-9\u00B9\u00B2\u00B3])$",
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
     }
 }

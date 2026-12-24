@@ -36,6 +36,8 @@
     <Compile Include="..\..\Storyteller\ToolExecutor.cs" Link="LinkedSources\ToolExecutor.cs" />
     <Compile Include="..\..\Storyteller\ToolSchemas.cs" Link="LinkedSources\ToolSchemas.cs" />
     <Compile Include="..\..\Storyteller\ToolTurn.cs" Link="LinkedSources\ToolTurn.cs" />
+    <Compile Include="..\..\Storyteller\ResponseParsing.cs" Link="LinkedSources\ResponseParsing.cs" />
+    <Compile Include="..\..\Storyteller\CommandPrompt.cs" Link="LinkedSources\CommandPrompt.cs" />
     <Compile Include="..\..\SessionStub.cs" Link="LinkedSources\SessionStub.cs" />
     <Compile Include="..\..\CityRename.cs" Link="LinkedSources\CityRename.cs" />
     <Compile Include="..\..\Storyteller\AnthropicPromptCache.cs" Link="LinkedSources\AnthropicPromptCache.cs" />

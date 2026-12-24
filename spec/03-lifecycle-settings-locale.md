@@ -79,6 +79,7 @@ In declaration order, which is the order Options shows them. All have public get
 | `ApiKey` | string | `""` | Text input. `HideByCondition(ApiKeyEditorHidden)` | not CLI and key revealed |
 | `Model` | string | `"claude-opus-5-5"` | Text input | always |
 | `OllamaBaseUrl` | string | `"http://localhost:11434"` | Text input. `HideByCondition(IsOllamaProvider, invert: true)` | provider is Ollama |
+| `OllamaContextTokens` | int | `32768` | Slider 8192–262144, step 8192. `HideByCondition(IsOllamaProvider, invert: true)` | provider is Ollama |
 | `ShowToolCalls` | bool | `false` | Toggle | always |
 | `OpenStoryFolder` | bool, set only | — | `[SettingsUIButton]`. The setter ignores its value and opens the folder | always |
 
@@ -118,7 +119,7 @@ Opens `Mod.LastExportedCityDir`, or `<EnvPath.kUserDataPath>\ModsData\CityStoryM
 |---|---|
 | `IntervalMinutes`, `MapRefreshEnabled`, `MapRefreshMinutes`, `AutoSessionStartOnSaveLoad` | `ExportSystem` |
 | `ActiveEventsEnabled`, `ActiveEventsIntervalMinutes` | `ActiveEventsSystem`; `PromptUISystem` also sets `ActiveEventsEnabled` |
-| `Provider`, `ApiKey`, `Model`, `OllamaBaseUrl` | `StorytellerRun`; `PromptUISystem`, to warn when the provider isn't fully configured |
+| `Provider`, `ApiKey`, `Model`, `OllamaBaseUrl`, `OllamaContextTokens` | `StorytellerRun`; `PromptUISystem`, to warn when the provider isn't fully configured |
 | `ShowToolCalls` | `PromptUISystem` |
 
 Settings are read at the moment of use, so changes apply without a restart.
@@ -187,7 +188,7 @@ Options (label, then description). Backticks inside a description are part of th
 
 **`ActiveEventsIntervalMinutes`** — Active events interval (minutes)
 
-> Wall-clock minutes between autonomous /story-driven runs. The actual gap can be longer — if you're idle when the interval elapses, the storyteller waits until you're active again. Lower values mean more frequent proposals (and higher token spend); higher values mean a slower-paced inbox. Hidden when active events is off.
+> Wall-clock minutes between autonomous /story-driven runs. The actual gap can be longer — if you're idle when the interval elapses, the storyteller waits until you're active again. Lower values mean more frequent proposals (and higher token spend); higher values mean a slower-paced inbox. Only used while active events are on.
 
 **`Provider`** — LLM provider
 
@@ -213,6 +214,10 @@ Options (label, then description). Backticks inside a description are part of th
 
 > Base URL of your Ollama server. Defaults to http://localhost:11434. Change if you run Ollama on a different host or port (e.g. a beefier home server). Only used when Provider is Ollama.
 
+**`OllamaContextTokens`** — Ollama context size (tokens)
+
+> How much text the Ollama model can keep in view at once. The Ghostwriter's instructions alone take about 24,000 tokens, so smaller values cut them off without any error. Larger values need more memory (RAM or VRAM) and can make replies much slower if the model no longer fits on your graphics card. Only used when Provider is Ollama.
+
 **`ShowToolCalls`** — Show tool calls in Ghostwriter output
 
 > When on, every file the Ghostwriter reads or writes, every grep, and every tool result appear as their own rows in the chat. Useful for debugging an agent that isn't behaving. Off by default — leaves the chat clean for normal play.
@@ -225,5 +230,4 @@ Options (label, then description). Backticks inside a description are part of th
 
 ## Known issues
 
-- The description of `ActiveEventsIntervalMinutes` says it is "Hidden when active events is off." It has no hide condition and is always shown.
 - `ApiKeyStatus` is written to the settings file along with the real properties. It is harmless, since the key is there in full and the setter ignores what is read back.

@@ -175,6 +175,119 @@ namespace CityStoryMod.Tests
             Read("empty.md").Should().BeEmpty();
         }
 
+        // ---- path guard ----
+
+        string Run(string tool, string key, string value) =>
+            _tools.Execute(tool, new JObject { [key] = value, ["content"] = "x" });
+
+        [Theory]
+        [InlineData("wait..md")]
+        [InlineData("stories/and then...there.md")]
+        [InlineData("/canon/city.md")]
+        [InlineData("./canon/city.md")]
+        public void names_that_stay_inside_are_accepted(string path)
+        {
+            Run("write_file", "path", path).Should().StartWith("Wrote");
+        }
+
+        [Theory]
+        // traversal, either separator
+        [InlineData("..")]
+        [InlineData("../outside.md")]
+        [InlineData("canon\\..\\..\\outside.md")]
+        [InlineData("/../outside.md")]
+        // trailing dots and spaces, which Windows strips
+        [InlineData(".. /outside.md")]
+        [InlineData("canon/.../outside.md")]
+        [InlineData("canon/.. ./outside.md")]
+        [InlineData("canon./city.md")]
+        [InlineData("canon/city.md ")]
+        // drive-absolute and drive-relative
+        [InlineData("C:\\Windows\\win.ini")]
+        [InlineData("C:outside.md")]
+        [InlineData("/C:outside.md")]
+        // alternate data streams
+        [InlineData("canon/city.md:hidden")]
+        [InlineData("canon::$INDEX_ALLOCATION/city.md")]
+        // UNC and device paths
+        [InlineData("\\\\server\\share\\a.md")]
+        [InlineData("//server/share/a.md")]
+        [InlineData("\\\\?\\C:\\a.md")]
+        [InlineData("\\\\.\\pipe\\a")]
+        [InlineData("NUL")]
+        [InlineData("canon/con.md")]
+        [InlineData("COM1 .txt")]
+        // characters no file name can hold
+        [InlineData("canon/a*.md")]
+        [InlineData("canon/a\0.md")]
+        public void unsafe_paths_are_rejected_with_a_tool_error(string path)
+        {
+            System.Exception error = Record.Exception(() => Run("write_file", "path", path));
+
+            // A bare Exception is the guard's own; .NET's are subclasses.
+            error.Should().NotBeNull();
+            error.GetType().Should().Be(typeof(System.Exception));
+            _tools.FilesWritten.Should().Be(0);
+        }
+
+        [Fact]
+        public void a_sibling_folder_sharing_the_prefix_is_outside()
+        {
+            ToolExecutor.IsInside(_cityDir, _cityDir).Should().BeTrue();
+            ToolExecutor.IsInside(_cityDir, Path.Combine(_cityDir, "a.md")).Should().BeTrue();
+            ToolExecutor.IsInside(_cityDir, _cityDir + "-old" + Path.DirectorySeparatorChar + "a.md").Should().BeFalse();
+
+            string sibling = "../" + Path.GetFileName(_cityDir) + "-old/a.md";
+            ((Action)(() => Run("write_file", "path", sibling))).Should().Throw<Exception>().WithMessage("*'..'*");
+        }
+
+        // ---- glob ----
+
+        [Theory]
+        [InlineData("canon/*.md")]
+        [InlineData("/canon/*.md")]
+        [InlineData("canon\\*.md")]
+        [InlineData("canon/**/*.md")]
+        [InlineData("**/*.md")]
+        public void glob_finds_files(string pattern)
+        {
+            Seed("canon/city.md", "x");
+
+            Run("glob", "pattern", pattern).Trim().Should().Be("canon/city.md");
+        }
+
+        [Fact]
+        public void glob_of_a_missing_directory_has_no_matches()
+        {
+            Run("glob", "pattern", "nope/*.md").Should().Be("(no matches)");
+        }
+
+        [Theory]
+        [InlineData("../*")]
+        [InlineData("canon/../../*")]
+        [InlineData(".**/./*")]
+        [InlineData("..")]
+        [InlineData("C:/*")]
+        [InlineData("C:*")]
+        [InlineData("//server/share/*")]
+        [InlineData("canon/*/a.md")]
+        [InlineData("canon/")]
+        [InlineData("a|b")]
+        [InlineData("")]
+        public void glob_rejects_bad_patterns_with_a_tool_error(string pattern)
+        {
+            System.Exception error = Record.Exception(() => Run("glob", "pattern", pattern));
+
+            error.Should().NotBeNull();
+            error.GetType().Should().Be(typeof(System.Exception));
+        }
+
+        [Fact]
+        public void glob_without_a_pattern_names_the_missing_argument()
+        {
+            ((Action)(() => _tools.Execute("glob", new JObject()))).Should().Throw<Exception>().WithMessage("*'pattern'*");
+        }
+
         // ---- schema / executor agreement ----
 
         [Fact]

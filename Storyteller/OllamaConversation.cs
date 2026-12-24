@@ -39,6 +39,7 @@ namespace CityStoryMod.Storyteller
 
         readonly string _baseUrl;
         readonly string _model;
+        readonly int _contextTokens;
         readonly ILog _log;
 
         readonly JArray _messages = new JArray();
@@ -48,10 +49,11 @@ namespace CityStoryMod.Storyteller
         // when Ollama's response doesn't carry ids. Cleared after each turn.
         readonly Dictionary<string, string> _callNameById = new Dictionary<string, string>();
 
-        public OllamaConversation(string baseUrl, string model, ILog log)
+        public OllamaConversation(string baseUrl, string model, int contextTokens, ILog log)
         {
             _baseUrl = (baseUrl ?? "").TrimEnd('/');
             _model = model;
+            _contextTokens = contextTokens;
             _log = log;
         }
 
@@ -162,6 +164,10 @@ namespace CityStoryMod.Storyteller
             if (doneReason == "length")
                 _log.Warn($"Ollama: response truncated at num_predict={MaxOutputTokens}. Bump it if outputs keep cutting off.");
 
+            TokenUsage usage = ParseUsage(response);
+            if (usage.InputTokens + usage.OutputTokens >= _contextTokens)
+                _log.Warn($"Ollama: the conversation filled the {_contextTokens}-token context, so the oldest text is being dropped. Raise Options → Ollama context size.");
+
             // Silent-tool-failure mode: tools were configured, the model didn't
             // call any, didn't produce text, and didn't return done_reason=stop.
             // Almost always: this model doesn't actually support function calling
@@ -178,7 +184,7 @@ namespace CityStoryMod.Storyteller
                 text.ToString(),
                 calls,
                 calls.Count > 0,
-                ParseUsage(response),
+                usage,
                 doneReason == "length" ? TurnStop.MaxTokens : TurnStop.Normal);
         }
 
@@ -193,46 +199,52 @@ namespace CityStoryMod.Storyteller
                 ["stream"] = false,
                 ["options"] = new JObject
                 {
+                    // Without this Ollama uses its own default, which can be
+                    // smaller than the system prompt and truncates silently.
+                    ["num_ctx"] = _contextTokens,
                     ["num_predict"] = MaxOutputTokens,
                 },
             };
 
             int toolCount = _toolsArray?.Count ?? 0;
-            _log.Info($"Ollama POST {url} model={_model} messages={_messages.Count} tools={toolCount} num_predict={MaxOutputTokens}");
+            _log.Info($"Ollama POST {url} model={_model} messages={_messages.Count} tools={toolCount} num_ctx={_contextTokens} num_predict={MaxOutputTokens}");
 
-            HttpRequestMessage req = new HttpRequestMessage(HttpMethod.Post, url)
-            {
-                Content = new StringContent(body.ToString(Formatting.None), Encoding.UTF8, "application/json"),
-            };
-
+            string json = body.ToString(Formatting.None);
             var sw = System.Diagnostics.Stopwatch.StartNew();
+            HttpResult result;
             try
             {
-                using (HttpResponseMessage resp = await _http.SendAsync(req, ct))
-                {
-                    string text = await resp.Content.ReadAsStringAsync();
-                    sw.Stop();
-                    if (!resp.IsSuccessStatusCode)
+                // No retries: a local server that failed once will fail again.
+                // HttpRetry still turns HttpClient's own timeout into an error,
+                // so only the player's cancel reads as "Cancelled".
+                result = await HttpRetry.SendAsync(
+                    _http,
+                    () => new HttpRequestMessage(HttpMethod.Post, url)
                     {
-                        // Bare 404 on /api/chat with a "model not found" body is
-                        // the common "you didn't pull the model" failure mode —
-                        // the wrapped exception already echoes Ollama's body so
-                        // the player sees the actionable hint.
-                        _log.Warn($"Ollama API {(int)resp.StatusCode} after {sw.ElapsedMilliseconds}ms: {text}");
-                        throw new Exception($"Ollama API {(int)resp.StatusCode}: {text}");
-                    }
-                    _log.Info($"Ollama responded in {sw.ElapsedMilliseconds}ms ({text.Length} bytes)");
-                    return JObject.Parse(text);
-                }
+                        Content = new StringContent(json, Encoding.UTF8, "application/json"),
+                    },
+                    ct,
+                    maxRetries: 0);
             }
             catch (HttpRequestException ex)
             {
                 // Most likely: Ollama isn't running. Surface a clear hint
                 // rather than the raw network error.
-                sw.Stop();
                 _log.Warn($"Ollama unreachable after {sw.ElapsedMilliseconds}ms: {ex.Message}");
                 throw new Exception($"Could not reach Ollama at {url}. Is the server running? ({ex.Message})");
             }
+
+            if (!result.IsSuccess)
+            {
+                // Bare 404 on /api/chat with a "model not found" body is the
+                // common "you didn't pull the model" failure mode — the
+                // exception echoes Ollama's body so the player sees the
+                // actionable hint.
+                _log.Warn($"Ollama API {result.StatusCode} after {sw.ElapsedMilliseconds}ms: {result.Body}");
+                throw new Exception($"Ollama API {result.StatusCode}: {result.Body}");
+            }
+            _log.Info($"Ollama responded in {sw.ElapsedMilliseconds}ms ({result.Body.Length} bytes)");
+            return JObject.Parse(result.Body);
         }
 
         static JArray SerializeTools(IReadOnlyList<ToolSchema> tools)

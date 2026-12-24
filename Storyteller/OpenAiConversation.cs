@@ -34,9 +34,10 @@ namespace CityStoryMod.Storyteller
     public class OpenAiConversation : Conversation
     {
         const string Endpoint = "https://api.openai.com/v1/chat/completions";
-        const int MaxCompletionTokens = 8192;
-
-        static readonly HttpClient _http = new HttpClient { Timeout = TimeSpan.FromMinutes(5) };
+        // No output cap is sent. Reasoning tokens count against one, and a
+        // value above a model's own maximum is rejected, so each model's limit
+        // applies. The timeout leaves room for a long non-streaming reply.
+        static readonly HttpClient _http = new HttpClient { Timeout = TimeSpan.FromMinutes(10) };
 
         readonly string _apiKey;
         readonly string _model;
@@ -95,60 +96,13 @@ namespace CityStoryMod.Storyteller
         {
             JObject response = await Post(ct);
             JObject choice = (JObject)((JArray)response["choices"])[0];
-            JObject message = (JObject)choice["message"];
 
             // Echo the full assistant message back into our history so subsequent
             // requests carry the tool_calls intact (OpenAI requires this).
-            _messages.Add((JObject)message.DeepClone());
+            _messages.Add(choice["message"].DeepClone());
 
-            StringBuilder text = new StringBuilder();
-            string content = (string)message["content"];
-            if (!string.IsNullOrEmpty(content)) text.Append(content);
-
-            List<ToolCall> calls = new List<ToolCall>();
-            if (message["tool_calls"] is JArray toolCalls)
-            {
-                foreach (JToken tc in toolCalls)
-                {
-                    string id = (string)tc["id"];
-                    JObject fn = (JObject)tc["function"];
-                    string name = (string)fn["name"];
-                    string argsJson = (string)fn["arguments"];
-                    // arguments is a STRING containing JSON; parse back into a
-                    // structured JObject for ToolExecutor to consume.
-                    JObject input;
-                    try
-                    {
-                        input = string.IsNullOrEmpty(argsJson) ? new JObject() : JObject.Parse(argsJson);
-                    }
-                    catch (Exception ex)
-                    {
-                        _log.Warn($"Failed to parse tool arguments for {name}: {ex.Message}. Raw: {argsJson}");
-                        input = new JObject();
-                    }
-                    calls.Add(new ToolCall { Id = id, Name = name, Input = input });
-                }
-            }
-
-            string finishReason = (string)choice["finish_reason"];
-            TurnStop stop =
-                finishReason == "length" ? TurnStop.MaxTokens :
-                finishReason == "content_filter" ? TurnStop.Refusal :
-                TurnStop.Normal;
-
-            // "length" with tool_calls present means the last call's arguments
-            // were cut off. The calls are already in history and each needs a
-            // role=tool reply, so keep the turn open; AgentLoop answers the
-            // cut-off call with an error instead of running it.
-            bool awaitsTools = calls.Count > 0
-                && (finishReason == "tool_calls" || finishReason == "length");
-
-            return BuildTurn(
-                text.ToString(),
-                calls,
-                awaitsTools,
-                ParseUsage(response["usage"] as JObject),
-                stop);
+            ParsedResponse parsed = OpenAiResponse.Parse(response, msg => _log.Warn(msg));
+            return BuildTurn(parsed.Text, parsed.Calls, parsed.AwaitsTools, parsed.Usage, parsed.Stop);
         }
 
         async Task<JObject> Post(CancellationToken ct)
@@ -156,7 +110,6 @@ namespace CityStoryMod.Storyteller
             JObject body = new JObject
             {
                 ["model"] = _model,
-                ["max_completion_tokens"] = MaxCompletionTokens,
                 ["messages"] = _messages,
                 ["tools"] = _toolsArray,
             };
@@ -198,20 +151,6 @@ namespace CityStoryMod.Storyteller
                 });
             }
             return result;
-        }
-
-        static TokenUsage ParseUsage(JObject u)
-        {
-            if (u == null) return default;
-            int prompt = u["prompt_tokens"]?.Value<int>() ?? 0;
-            int cached = u["prompt_tokens_details"]?["cached_tokens"]?.Value<int>() ?? 0;
-            return new TokenUsage
-            {
-                InputTokens = Math.Max(0, prompt - cached),
-                CacheReadTokens = cached,
-                CacheWriteTokens = 0, // OpenAI doesn't surface a separate write count
-                OutputTokens = u["completion_tokens"]?.Value<int>() ?? 0,
-            };
         }
     }
 }

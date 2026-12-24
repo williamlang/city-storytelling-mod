@@ -151,7 +151,7 @@ namespace CityStoryMod.Storyteller
                     conv = new GeminiConversation(s.ApiKey, s.Model, log);
                     break;
                 case LlmProvider.Ollama:
-                    conv = new OllamaConversation(s.OllamaBaseUrl, s.Model, log);
+                    conv = new OllamaConversation(s.OllamaBaseUrl, s.Model, s.OllamaContextTokens, log);
                     break;
                 default:
                     throw new System.InvalidOperationException($"Unknown provider: {s.Provider}");

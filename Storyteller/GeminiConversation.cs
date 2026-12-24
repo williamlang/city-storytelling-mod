@@ -39,9 +39,10 @@ namespace CityStoryMod.Storyteller
     public class GeminiConversation : Conversation
     {
         const string EndpointBase = "https://generativelanguage.googleapis.com/v1beta/models/";
-        const int MaxOutputTokens = 8192;
-
-        static readonly HttpClient _http = new HttpClient { Timeout = TimeSpan.FromMinutes(5) };
+        // No maxOutputTokens is sent, so each model's own limit applies;
+        // thinking counts against it. The timeout leaves room for a long
+        // non-streaming reply.
+        static readonly HttpClient _http = new HttpClient { Timeout = TimeSpan.FromMinutes(10) };
 
         readonly string _apiKey;
         readonly string _model;
@@ -132,76 +133,27 @@ namespace CityStoryMod.Storyteller
         async Task<AssistantTurn> PostAndCapture(CancellationToken ct)
         {
             JObject response = await Post(ct);
-            TokenUsage usage = ParseUsage(response["usageMetadata"] as JObject);
+            ParsedResponse parsed = GeminiResponse.Parse(response);
 
-            // A prompt-level block comes back with no candidates at all, and a
-            // candidate stopped for safety can arrive with no content. Both
-            // used to surface as a NullReferenceException; report them as a
-            // refusal instead.
-            JObject candidate = (response["candidates"] as JArray)?.First as JObject;
-            JArray parts = candidate?["content"]?["parts"] as JArray;
-            string finishReason = (string)candidate?["finishReason"];
-            TurnStop stop = ClassifyFinish(finishReason, candidate == null);
-
+            JArray parts = (response["candidates"] as JArray)?.First?["content"]?["parts"] as JArray;
             if (parts == null || parts.Count == 0)
             {
-                if (stop == TurnStop.Normal) stop = TurnStop.Refusal;
+                string finishReason = (string)(response["candidates"] as JArray)?.First?["finishReason"];
                 _log.Warn($"Gemini returned no content (finishReason={finishReason ?? "(none)"}, promptFeedback={response["promptFeedback"]?.ToString(Formatting.None) ?? "(none)"}).");
-                return BuildTurn("", new List<ToolCall>(), false, usage, stop);
             }
-
-            // Echo the model turn into our history so the next request has full
-            // context (including any functionCall blocks Gemini emitted).
-            _contents.Add(new JObject
+            else
             {
-                ["role"] = "model",
-                ["parts"] = parts.DeepClone(),
-            });
-
-            StringBuilder text = new StringBuilder();
-            List<ToolCall> calls = new List<ToolCall>();
-            int callIndex = 0;
-            foreach (JToken part in parts)
-            {
-                if (part["text"] != null)
+                // Echo the model turn into our history so the next request has full
+                // context (including any functionCall blocks Gemini emitted).
+                _contents.Add(new JObject
                 {
-                    text.Append((string)part["text"]);
-                }
-                else if (part["functionCall"] is JObject fc)
-                {
-                    string name = (string)fc["name"];
-                    JObject args = fc["args"] as JObject ?? new JObject();
-                    string id = $"gemini-call-{callIndex}-{name}";
-                    callIndex++;
-                    _callNameById[id] = name;
-                    calls.Add(new ToolCall { Id = id, Name = name, Input = (JObject)args.DeepClone() });
-                }
+                    ["role"] = "model",
+                    ["parts"] = parts.DeepClone(),
+                });
             }
+            foreach (ToolCall call in parsed.Calls) _callNameById[call.Id] = call.Name;
 
-            return BuildTurn(
-                text.ToString(),
-                calls,
-                calls.Count > 0,
-                usage,
-                stop);
-        }
-
-        static TurnStop ClassifyFinish(string finishReason, bool noCandidate)
-        {
-            if (noCandidate) return TurnStop.Refusal;
-            switch (finishReason)
-            {
-                case "MAX_TOKENS":
-                    return TurnStop.MaxTokens;
-                case "SAFETY":
-                case "RECITATION":
-                case "BLOCKLIST":
-                case "PROHIBITED_CONTENT":
-                case "SPII":
-                    return TurnStop.Refusal;
-                default:
-                    return TurnStop.Normal;
-            }
+            return BuildTurn(parsed.Text, parsed.Calls, parsed.AwaitsTools, parsed.Usage, parsed.Stop, parsed.StopDetail);
         }
 
         async Task<JObject> Post(CancellationToken ct)
@@ -212,7 +164,6 @@ namespace CityStoryMod.Storyteller
                 ["contents"] = _contents,
                 ["systemInstruction"] = _systemInstruction,
                 ["tools"] = _toolsArray,
-                ["generationConfig"] = new JObject { ["maxOutputTokens"] = MaxOutputTokens },
             };
 
             string json = body.ToString(Formatting.None);
@@ -245,20 +196,6 @@ namespace CityStoryMod.Storyteller
             return new JArray
             {
                 new JObject { ["functionDeclarations"] = functionDeclarations },
-            };
-        }
-
-        static TokenUsage ParseUsage(JObject u)
-        {
-            if (u == null) return default;
-            int prompt = u["promptTokenCount"]?.Value<int>() ?? 0;
-            int cached = u["cachedContentTokenCount"]?.Value<int>() ?? 0;
-            return new TokenUsage
-            {
-                InputTokens = Math.Max(0, prompt - cached),
-                CacheReadTokens = cached,
-                CacheWriteTokens = 0, // explicit context caching is a separate Gemini API; not used here
-                OutputTokens = u["candidatesTokenCount"]?.Value<int>() ?? 0,
             };
         }
     }

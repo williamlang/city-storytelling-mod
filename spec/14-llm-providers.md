@@ -2,9 +2,9 @@
 
 The wire formats behind the four API providers, and the Claude Code CLI subprocess. The loop that drives the API providers, the base class, the tool list and the retry helper are in [13](13-agent-runtime.md).
 
-**Files to create** (namespace `CityStoryMod.Storyteller`, under `Storyteller/`): `AnthropicConversation.cs`, `AnthropicPromptCache.cs`, `OpenAiConversation.cs`, `GeminiConversation.cs`, `OllamaConversation.cs`, `ClaudeCliRunner.cs`.
+**Files to create** (namespace `CityStoryMod.Storyteller`, under `Storyteller/`): `AnthropicConversation.cs`, `AnthropicPromptCache.cs`, `OpenAiConversation.cs`, `GeminiConversation.cs`, `OllamaConversation.cs`, `ResponseParsing.cs`, `ClaudeCliRunner.cs`.
 
-Only `AnthropicPromptCache.cs` is pure C# and unit-tested. The rest use `Colossal.Logging.ILog`.
+`AnthropicPromptCache.cs` and `ResponseParsing.cs` are pure C# and unit-tested. The rest use `Colossal.Logging.ILog`.
 
 **Depends on:** [13](13-agent-runtime.md), `Settings` ([03](03-lifecycle-settings-locale.md)), `PathUtils.FindExecutable` ([05](05-city-folder.md)).
 
@@ -17,9 +17,9 @@ API details are as of the baseline date in the [README](README.md). Check them a
 | `LlmProvider` value | `AnthropicAPI` | `OpenAI` | `Gemini` | `Ollama` | `AnthropicCLI` |
 | Endpoint | Messages | Chat Completions | `generateContent` | `/api/chat` | `claude -p` subprocess |
 | Auth | `x-api-key` header | `Authorization: Bearer` | `key` in the query string | none | the CLI's own login |
-| Output cap | 16000 | 8192 | 8192 | 8192 | the CLI's |
-| `HttpClient.Timeout` | 10 min | 5 min | 5 min | 5 min | none |
-| `HttpRetry` | yes | yes | yes | no | n/a |
+| Output cap | 16000 | none sent | none sent | 8192 | the CLI's |
+| `HttpClient.Timeout` | 10 min | 10 min | 10 min | 5 min | none |
+| `HttpRetry` | yes | yes | yes | timeout only | n/a |
 | Resumable chat | up to 120000 tokens | same | same | never (budget 0) | `--continue` |
 | Prompt caching | explicit | automatic | reported only | not reported | the CLI's |
 | Uses `Settings.Model` | yes | yes | yes | yes | **no** |
@@ -38,6 +38,22 @@ Common to all four API classes:
 - The model's turn is deep-cloned into the history unchanged, so provider-specific blocks (thinking, signatures) survive the round trip.
 - Token counts missing from a response count as 0. `InputTokens` always means fresh, uncached input, so providers that report a total have the cached part subtracted.
 - Every response ends in one `BuildTurn` call.
+
+### `ResponseParsing.cs`
+
+What a hosted provider's response means is read by pure functions, so it can be tested with invented responses. The conversation classes keep the HTTP calls and the history.
+
+```csharp
+public class ParsedResponse
+{ public string Text; public List<ToolCall> Calls; public bool AwaitsTools;
+  public TurnStop Stop; public string StopDetail; public TokenUsage Usage; }
+
+public static class AnthropicResponse { public static ParsedResponse Parse(JObject response); }
+public static class OpenAiResponse    { public static ParsedResponse Parse(JObject response, Action<string> warn = null); }
+public static class GeminiResponse    { public static ParsedResponse Parse(JObject response); }
+```
+
+`AwaitsTools` is true whenever there is at least one call, whatever the stop reason: a call left in the history without a result makes the provider reject the next request.
 
 ## Anthropic (`AnthropicConversation`)
 
@@ -86,8 +102,8 @@ Why 16000: thinking tokens count against the cap on models that think by default
 
 - Append the `content` array to the history as an assistant message unless it is empty; the API rejects empty content on replay. Send it back unaltered, thinking blocks included, because newer models reject a history whose earlier turns were changed.
 - Text is the concatenation of `text` blocks. Tool calls come from `tool_use` blocks. Other block types are ignored.
-- `stop_reason`: `max_tokens` → `MaxTokens`, `refusal` → `Refusal`, anything else → `Normal`.
-- The turn requires a tool response when there is at least one call and `stop_reason` is `tool_use` or `max_tokens`. The cut-off case stays open because the API rejects an unanswered `tool_use`; `ToolTurn` answers it with an error.
+- `stop_reason`: `max_tokens` and `model_context_window_exceeded` → `MaxTokens`, `refusal` → `Refusal`, anything else → `Normal`.
+- The turn requires a tool response when there is at least one call. In the cut-off case `ToolTurn` answers the last call with an error.
 - Usage maps directly: `input_tokens`, `cache_read_input_tokens`, `cache_creation_input_tokens`, `output_tokens`.
 
 ### Caching
@@ -130,7 +146,6 @@ public class OpenAiConversation : Conversation
 ```json
 {
   "model": "gpt-5",
-  "max_completion_tokens": 8192,
   "messages": [
     { "role": "system", "content": "<CLAUDE.md>" },
     { "role": "user", "content": "<prompt>" },
@@ -143,14 +158,16 @@ public class OpenAiConversation : Conversation
 }
 ```
 
+No `max_completion_tokens` is sent. Reasoning tokens count against it, and a value above a model's own maximum is rejected with a 400, so each model's limit applies. The 10-minute timeout leaves room for a long non-streaming reply.
+
 One `tool` message per result. `IsError` isn't sent; the text already begins with `Error:`.
 
 Response, read from `choices[0]`:
 
 - `message` is appended to the history whole. Text is `message.content` when not null or empty.
 - Each `message.tool_calls[]` gives id, `function.name` and `function.arguments`, which is a JSON **string**. Parse it; null or empty means `{}`, and a parse failure logs a warning and uses `{}`.
-- `finish_reason`: `length` → `MaxTokens`, `content_filter` → `Refusal`, else `Normal`.
-- A tool response is required when there are calls and `finish_reason` is `tool_calls` or `length`.
+- A non-empty `message.refusal`, or `finish_reason` `content_filter`, → `Refusal`; `length` → `MaxTokens`; else `Normal`. When the content is empty the refusal text is used as the text.
+- A tool response is required whenever there is at least one call.
 - Usage: cached = `prompt_tokens_details.cached_tokens`; input = `max(0, prompt_tokens − cached)`; output = `completion_tokens`; cache writes 0. Caching is automatic on the server.
 
 ## Gemini (`GeminiConversation`)
@@ -170,28 +187,29 @@ public class GeminiConversation : Conversation
     { "role": "user", "parts": [ { "functionResponse": { "name": "read_file", "response": { "content": "{...}" } } } ] }
   ],
   "systemInstruction": { "parts": [ { "text": "<CLAUDE.md>" } ] },
-  "tools": [ { "functionDeclarations": [ { "name": "read_file", "description": "...", "parameters": { } } ] } ],
-  "generationConfig": { "maxOutputTokens": 8192 }
+  "tools": [ { "functionDeclarations": [ { "name": "read_file", "description": "...", "parameters": { } } ] } ]
 }
 ```
 
+- No `maxOutputTokens` is sent. Its default [varies by model](https://ai.google.dev/api/generate-content) with the model's `outputTokenLimit`, and thinking counts against it.
 - `tools` is a one-element array holding every declaration. `parameters` is the shared JSON Schema unchanged.
 - Results go into one `user` content, one `functionResponse` part each: `response` is `{"content": text}`, or `{"error": text}` when `IsError`.
 - Gemini gives calls no ids. Make one per call, `gemini-call-<index in turn>-<name>`, and remember id → function name so the response part can carry the name. Forget them all once results are sent. An unknown id is sent as `unknown` with a warning.
 
 Response, read from the first candidate:
 
-- `finishReason`: `MAX_TOKENS` → `MaxTokens`; `SAFETY`, `RECITATION`, `BLOCKLIST`, `PROHIBITED_CONTENT`, `SPII` → `Refusal`; else `Normal`. No candidate at all → `Refusal` (a prompt-level block).
-- No parts: treat a would-be `Normal` as `Refusal`, log the finish reason and `promptFeedback`, and build an empty turn with no calls. Nothing is added to the history.
+- No candidate: `Refusal` when `promptFeedback.blockReason` is set (a prompt-level block), else `Failed` with detail `no candidates`.
+- `finishReason`: missing or `STOP` → `Normal`; `MAX_TOKENS` → `MaxTokens`; `SAFETY`, `RECITATION`, `BLOCKLIST`, `PROHIBITED_CONTENT`, `SPII` → `Refusal`; anything else (`MALFORMED_FUNCTION_CALL`, `OTHER`, …) → `Failed`, with the finish reason as detail.
+- No parts: a would-be `Normal` is `Failed` (detail `STOP`, or `no finish reason`). Log the finish reason and `promptFeedback`, and build an empty turn with no calls. Nothing is added to the history.
 - Otherwise append `{role: "model", parts}`. For each part, a `text` field is appended to the text; else a `functionCall` becomes a call, with `args` defaulting to `{}`. Args arrive as an object, not a string.
 - A tool response is required whenever there is at least one call. `finishReason` is `STOP` even when calls are present, so it can't decide this.
-- Usage from `usageMetadata`: cached = `cachedContentTokenCount`; input = `max(0, promptTokenCount − cached)`; output = `candidatesTokenCount`; cache writes 0, since explicit context caching is a separate API that isn't used.
+- Usage from `usageMetadata`: cached = `cachedContentTokenCount`; input = `max(0, promptTokenCount − cached)`; output = `candidatesTokenCount` + `thoughtsTokenCount` (thinking is billed as output but counted apart); cache writes 0, since explicit context caching is a separate API that isn't used.
 
 ## Ollama (`OllamaConversation`)
 
 ```csharp
 public class OllamaConversation : Conversation
-{ public OllamaConversation(string baseUrl, string model, ILog log); }
+{ public OllamaConversation(string baseUrl, string model, int contextTokens, ILog log); }
 ```
 
 `POST <baseUrl without trailing slashes>/api/chat`, no auth. `Settings.OllamaBaseUrl` defaults to `http://localhost:11434`.
@@ -207,9 +225,11 @@ public class OllamaConversation : Conversation
   ],
   "tools": [ { "type": "function", "function": { "name": "read_file", "description": "...", "parameters": { } } } ],
   "stream": false,
-  "options": { "num_predict": 8192 }
+  "options": { "num_ctx": 32768, "num_predict": 8192 }
 }
 ```
+
+`num_ctx` is `Settings.OllamaContextTokens` ([03](03-lifecycle-settings-locale.md)). The system prompt alone is about 24k tokens, more than [Ollama's default context](https://docs.ollama.com/context-length) on most machines, and Ollama truncates without saying so.
 
 Its own validation messages:
 
@@ -225,9 +245,9 @@ Response:
 - A tool response is required whenever there is at least one call; some models don't set `done_reason` for tools.
 - Usage from the top level: `prompt_eval_count`, `eval_count`. No cache figures.
 
-Log a warning when output hit `num_predict`, and when tools were sent but the response has no calls, no text and a `done_reason` other than `stop`. The second almost always means the model can't call functions; suggest `llama3.1`, `qwen2.5` or `mistral-nemo`. Without it the agent appears to just stop.
+Log a warning when output hit `num_predict`, when `prompt_eval_count + eval_count` reaches `num_ctx`, and when tools were sent but the response has no calls, no text and a `done_reason` other than `stop`. The second almost always means the model can't call functions; suggest `llama3.1`, `qwen2.5` or `mistral-nemo`. Without it the agent appears to just stop.
 
-**Connection failure:** no retry. `HttpRequestException` becomes `Could not reach Ollama at <url>. Is the server running? (<message>)`. The first request after a model load can take 10–30 s; that isn't an error.
+**Connection failure and timeout:** no retry. The request goes through `HttpRetry.SendAsync` with `maxRetries: 0`, which turns `HttpClient`'s own timeout into a `TimeoutException`, so only the player's cancel reads as "Cancelled". `HttpRequestException` becomes `Could not reach Ollama at <url>. Is the server running? (<message>)`. The first request after a model load can take 10–30 s; that isn't an error.
 
 **Never resumed:** `MaxResumeContextTokens` is overridden to 0. Local context windows are small and Ollama silently drops the oldest tokens on overflow, so a growing transcript would eat the system prompt without any error.
 
@@ -307,7 +327,20 @@ Because `--continue` depends only on that flag, every CLI run after the first su
 | `IsTtlRejection` with 429 or 200 and a body containing `ttl` | false |
 | `DropTtl` on a one-hour block | true, and the JSON equals the `oneHour: false` form; a second call false; null false |
 
-The other classes have no automated tests. Check each in-game: a chat prompt that reads and writes a file, a follow-up that depends on it, a wrong key (visible error, no retries), and Cancel mid-run.
+`ResponseParsing`, with invented responses:
+
+| Response | Expect |
+|---|---|
+| OpenAI with `message.refusal` and null content | `Refusal`, text is the refusal; `refusal: null` is `Normal` |
+| OpenAI or Anthropic with a tool call, any stop reason | `AwaitsTools`; `length`, `max_tokens`, `model_context_window_exceeded` are `MaxTokens` |
+| OpenAI with arguments that don't parse | empty input, one warning |
+| Gemini safety finish reason, or `blockReason` without candidates | `Refusal` |
+| Gemini without parts and `MALFORMED_FUNCTION_CALL`, `OTHER` or `STOP` | `Failed`, detail is the reason |
+| Gemini `{}` | `Failed` |
+| Gemini `MAX_TOKENS` without parts | `MaxTokens` |
+| Gemini usage 100 prompt, 30 cached, 40 candidates, 500 thoughts | input 70, output 540 |
+
+The conversation classes have no automated tests. Check each in-game: a chat prompt that reads and writes a file, a follow-up that depends on it, a wrong key (visible error, no retries), and Cancel mid-run.
 
 ## Known issues
 
@@ -316,10 +349,3 @@ The other classes have no automated tests. Check each in-game: a chat prompt tha
 - **CLI: token totals are probably too high.** Claude Code emits one `assistant` event per content block, each repeating the same message's usage, and all are summed. The `result` event's total is the accurate one and is only logged.
 - **CLI: autonomous runs share the player's chat session** through `--continue`, unlike the API path. They grow that transcript and inherit its context.
 - **CLI: no reset guard.** A `ResetSession` that lands as a run is finishing can be undone by its `MarkCliSessionStarted`. The API path has the generation counter for this.
-- **Ollama: a timeout is reported as "Cancelled".** It doesn't go through `HttpRetry`, so the timeout's `TaskCanceledException` reaches the dispatcher as a cancellation.
-- **Ollama: `num_ctx` isn't set.** The system prompt is about 94 KB, larger than Ollama's usual default context, so it is silently truncated unless the player raises the context on the server.
-- **OpenAI: `message.refusal` is ignored.** A refusal delivered that way looks like an empty, successful reply.
-- **OpenAI and Gemini: 8192 output tokens** is low for models whose reasoning counts against the cap.
-- **Gemini: any empty response is reported as a refusal**, including malformed function calls.
-- **Gemini: thinking tokens aren't counted** in output usage; `usageMetadata` reports them in a separate field.
-- **Anthropic and OpenAI: an unexpected stop reason alongside tool calls** closes the turn with the calls unanswered, yet the conversation counts as resumable, so the next prompt would be rejected.
