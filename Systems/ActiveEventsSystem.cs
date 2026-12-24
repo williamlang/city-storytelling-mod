@@ -1,5 +1,5 @@
 using System;
-using System.IO;
+using System.Collections.Generic;
 using System.Reflection;
 using CityStoryMod.Storyteller;
 using Colossal.Logging;
@@ -43,7 +43,8 @@ namespace CityStoryMod.Systems
         // as a setting yet. Bump to a Setting if it turns out to need tuning.
         const double IdleThresholdMinutes = 5.0;
 
-        // Open-event cap. The agent enforces this on the file side (see
+        // Open-event cap; election events don't count towards it. The agent
+        // enforces this on the file side (see
         // template/.claude/commands/story-driven.md step 1), but we also
         // gate at the mod level to avoid a wasted LLM round-trip when the
         // queue is already full. Matches the cap documented in CLAUDE.md
@@ -58,16 +59,10 @@ namespace CityStoryMod.Systems
         // (reflective field read on SimulationSystem) was wasted overhead.
         const double PauseCheckIntervalMs = 250.0;
 
-        DateTime _lastGenerationUtc;
+        readonly ActiveEventsCadence _cadence = new ActiveEventsCadence();
         DateTime _lastInputUtc;
         DateTime _lastPauseCheckUtc;
-        // null when running normally; the UTC of the most recent pause-edge
-        // transition while currently frozen. On unpause edge we advance
-        // _lastGenerationUtc by (now - this) so the cadence picks up where
-        // it was when pause started, instead of having drained during pause.
-        DateTime? _pauseStartedAtUtc;
         Vector3 _lastMousePosition;
-        bool _resolveQueued;
         bool _firstTickLogged;
 
         protected override void OnCreate()
@@ -96,7 +91,6 @@ namespace CityStoryMod.Systems
             }
 
             DateTime now = DateTime.UtcNow;
-            _lastGenerationUtc = now;
             _lastInputUtc = now;
             _lastPauseCheckUtc = now;
             _lastMousePosition = Input.mousePosition;
@@ -106,20 +100,22 @@ namespace CityStoryMod.Systems
 
         // Called by ExportSystem at the end of each successful export. Drained
         // on the next tick when the dispatcher is free. Idempotent — multiple
-        // calls before drain coalesce into a single resolve run.
+        // calls before drain coalesce into a single resolve run. Does nothing
+        // while active events are off.
         public void QueueResolveRun()
         {
-            _resolveQueued = true;
+            _cadence.QueueResolve();
         }
 
         // True when the autonomous loop is currently frozen (sim paused or
         // game not in an active session). PromptUISystem polls this and re-
         // emits a ValueBinding so the UI can freeze the countdown display
         // and skip its 1Hz tick — no per-frame UI churn while paused.
-        public bool IsActiveEventsPaused => _pauseStartedAtUtc.HasValue;
+        public bool IsActiveEventsPaused => _cadence.IsFrozen;
 
         // Unix-seconds timestamp of the next eligible /story-driven fire.
-        // 0 when the loop is disabled. PromptUISystem polls this each tick
+        // 0 when the loop is disabled, and for the one tick between the toggle
+        // and this system's next update. PromptUISystem polls this each tick
         // and re-emits a ValueBinding when the value crosses an observation
         // threshold, so the UI can render a local countdown without the
         // mod ticking a binding every frame. The actual fire can be later
@@ -137,10 +133,11 @@ namespace CityStoryMod.Systems
             {
                 Settings settings = Mod.Settings;
                 if (settings == null || !settings.ActiveEventsEnabled) return 0;
-                DateTime next = _lastGenerationUtc.AddMinutes(settings.ActiveEventsIntervalMinutes);
-                // _lastGenerationUtc is created via DateTime.UtcNow so Kind=Utc;
+                DateTime? next = _cadence.NextDueUtc(settings.ActiveEventsIntervalMinutes);
+                if (next == null) return 0;
+                // The cadence only sees DateTime.UtcNow values so Kind=Utc;
                 // the DateTime→DateTimeOffset cast preserves the offset correctly.
-                long sec = ((DateTimeOffset)next).ToUnixTimeSeconds();
+                long sec = ((DateTimeOffset)next.Value).ToUnixTimeSeconds();
                 return sec > int.MaxValue ? int.MaxValue : (int)sec;
             }
         }
@@ -156,28 +153,18 @@ namespace CityStoryMod.Systems
             UpdateInputActivity();
 
             Settings settings = Mod.Settings;
-            if (settings == null || !settings.ActiveEventsEnabled)
-            {
-                // Clear any in-progress pause so the next time the loop is
-                // enabled we don't carry forward a stale pause-start that
-                // would over-correct _lastGenerationUtc on the next unpause.
-                _pauseStartedAtUtc = null;
-                return;
-            }
+            DateTime now = DateTime.UtcNow;
+            if (_cadence.SetEnabled(settings != null && settings.ActiveEventsEnabled, now))
+                _log.Info($"ActiveEventsSystem: on; first /story-driven due in {settings.ActiveEventsIntervalMinutes} min.");
+            if (!_cadence.Enabled) return;
 
             // Gate on the same in-game readiness the rest of the mod uses.
             bool inGame = GameManager.instance != null && GameManager.instance.gameMode == GameMode.Game;
-            DateTime now = DateTime.UtcNow;
 
-            // Pause-state edge detection. Throttled to 4Hz — pause / unpause
-            // doesn't need per-frame responsiveness, and reflecting into
-            // SimulationSystem 60x per second was wasted work.
-            //
-            // On entering paused (sim paused OR game not in active session):
-            // capture the moment.
-            // On leaving paused: advance _lastGenerationUtc by the paused
-            // duration in one step, so the cadence picks up exactly where
-            // it was when pause started instead of having drained.
+            // Pause state (sim paused OR game not in active session). Throttled
+            // to 4Hz — pause / unpause doesn't need per-frame responsiveness,
+            // and reflecting into SimulationSystem 60x per second was wasted
+            // work.
             //
             // Input-idle is intentionally NOT a freeze trigger — if you AFK
             // for an hour, "ready" should be waiting when you come back.
@@ -187,33 +174,21 @@ namespace CityStoryMod.Systems
             if ((now - _lastPauseCheckUtc).TotalMilliseconds >= PauseCheckIntervalMs)
             {
                 _lastPauseCheckUtc = now;
-                bool currentlyFrozen = !inGame || IsSimPaused();
-                bool wasPaused = _pauseStartedAtUtc.HasValue;
-
-                if (currentlyFrozen && !wasPaused)
-                {
-                    _pauseStartedAtUtc = now;
-                }
-                else if (!currentlyFrozen && wasPaused)
-                {
-                    _lastGenerationUtc += now - _pauseStartedAtUtc.Value;
-                    _pauseStartedAtUtc = null;
-                }
+                _cadence.SetFrozen(!inGame || IsSimPaused(), now);
             }
 
             // While frozen: skip the generation cadence entirely. /events-
-            // resolve via _resolveQueued only fires when inGame; we still
-            // allow it during a sim-pause (the export that queued it
-            // already validated state), but skip it when out of game.
-            if (_pauseStartedAtUtc.HasValue)
+            // resolve only fires when inGame; we still allow it during a
+            // sim-pause (the export that queued it already validated state),
+            // but skip it when out of game.
+            if (_cadence.IsFrozen)
             {
-                if (inGame && _resolveQueued)
+                if (inGame && _cadence.ResolveQueued)
                 {
                     StorytellerDispatcher pausedDispatcher = Mod.Storyteller;
                     string pausedCityDir = Mod.LastExportedCityDir;
                     if (pausedDispatcher != null && !pausedDispatcher.IsRunning && !string.IsNullOrEmpty(pausedCityDir))
                     {
-                        _resolveQueued = false;
                         TryFireResolve(pausedCityDir, pausedDispatcher);
                     }
                 }
@@ -230,16 +205,14 @@ namespace CityStoryMod.Systems
 
             // Resolution wins over generation when both are eligible the same
             // tick — a stale queue count would make the cap check wrong.
-            if (_resolveQueued)
+            if (_cadence.ResolveQueued)
             {
-                _resolveQueued = false;
                 TryFireResolve(cityDir, dispatcher);
                 return;
             }
 
             // Cadence floor + idle guard for new event generation.
-            bool intervalElapsed = (DateTime.UtcNow - _lastGenerationUtc).TotalMinutes >= settings.ActiveEventsIntervalMinutes;
-            if (!intervalElapsed) return;
+            if (!_cadence.IsDue(settings.ActiveEventsIntervalMinutes, now)) return;
 
             if (IsIdle())
             {
@@ -298,102 +271,44 @@ namespace CityStoryMod.Systems
 
         void TryFireResolve(string cityDir, StorytellerDispatcher dispatcher)
         {
-            int openCount = CountOpenEvents(cityDir);
+            // Elections count here: /events-resolve is what closes them.
+            int openCount = OpenEvents.Scan(cityDir, WarnScan).Count;
             if (openCount == 0)
             {
                 // Nothing to resolve. Cheap file scan, no LLM call.
+                _cadence.ResolveHandled();
                 return;
             }
 
             _log.Info($"ActiveEventsSystem: queuing /events-resolve ({openCount} open event(s)).");
             StorytellerDispatcher.RunFunc runFunc = StorytellerRun.Build("events-resolve", _log);
-            dispatcher.Start("active-events-resolve", runFunc);
+            // A refused start keeps the flag, so the next free tick tries again.
+            if (dispatcher.Start("active-events-resolve", runFunc)) _cadence.ResolveHandled();
         }
 
         void TryFireGeneration(string cityDir, StorytellerDispatcher dispatcher)
         {
-            int openCount = CountOpenEvents(cityDir);
+            List<OpenEvent> open = OpenEvents.Scan(cityDir, WarnScan);
+            int elections = open.FindAll(e => e.IsElection).Count;
+            int openCount = open.Count - elections;
             if (openCount >= OpenEventCap)
             {
                 // Hold the cadence floor at "now" so we don't immediately
                 // retry every tick once the cap is hit. The next attempt
                 // waits a full interval, by which time /events-resolve may
                 // have drained the queue.
-                _lastGenerationUtc = DateTime.UtcNow;
-                _log.Info($"ActiveEventsSystem: open-event cap reached ({openCount}/{OpenEventCap}); skipping /story-driven this interval.");
+                _cadence.RestartInterval(DateTime.UtcNow);
+                _log.Info($"ActiveEventsSystem: open-event cap reached ({openCount}/{OpenEventCap}, plus {elections} election(s)); skipping /story-driven this interval.");
                 return;
             }
 
-            _log.Info($"ActiveEventsSystem: firing autonomous /story-driven (open={openCount}/{OpenEventCap}).");
-            _lastGenerationUtc = DateTime.UtcNow;
+            _log.Info($"ActiveEventsSystem: firing autonomous /story-driven (open={openCount}/{OpenEventCap}, plus {elections} election(s)).");
             StorytellerDispatcher.RunFunc runFunc = StorytellerRun.Build("story-driven", _log);
-            dispatcher.Start("active-events-generate", runFunc);
+            // A refused start leaves the interval elapsed, so the next free tick
+            // tries again.
+            if (dispatcher.Start("active-events-generate", runFunc)) _cadence.RestartInterval(DateTime.UtcNow);
         }
 
-        // Counts events/*.md files whose YAML frontmatter has `status: open`.
-        // Reads only the head of each file (one frontmatter block fits in a
-        // few hundred bytes; cap at 4 KB to bound the worst case). Failures
-        // on individual files are swallowed and counted as "not open" —
-        // better to under-count than crash the loop on a malformed file.
-        static int CountOpenEvents(string cityDir)
-        {
-            string eventsDir = Path.Combine(cityDir, "events");
-            if (!Directory.Exists(eventsDir)) return 0;
-
-            int count = 0;
-            try
-            {
-                foreach (string path in Directory.GetFiles(eventsDir, "*.md"))
-                {
-                    if (HasOpenStatus(path)) count++;
-                }
-            }
-            catch (Exception ex)
-            {
-                _log.Warn($"ActiveEventsSystem: events dir scan failed: {ex.Message}");
-            }
-            return count;
-        }
-
-        static bool HasOpenStatus(string path)
-        {
-            try
-            {
-                using FileStream fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
-                using StreamReader sr = new StreamReader(fs);
-                char[] buf = new char[4096];
-                int n = sr.Read(buf, 0, buf.Length);
-                if (n <= 0) return false;
-                string head = new string(buf, 0, n);
-
-                // Find the first frontmatter block: --- ... ---
-                int first = head.IndexOf("---", StringComparison.Ordinal);
-                if (first < 0) return false;
-                int second = head.IndexOf("---", first + 3, StringComparison.Ordinal);
-                string fm = second > 0 ? head.Substring(first + 3, second - first - 3) : head.Substring(first + 3);
-
-                // Look for a top-level `status:` line. We don't need a full
-                // YAML parser — the field is one short value on one line,
-                // and any nesting level we'd encounter (like inside an
-                // option block) carries different indentation we ignore.
-                foreach (string raw in fm.Split('\n'))
-                {
-                    string line = raw.TrimEnd('\r');
-                    // Top-level keys are unindented in our schema.
-                    if (line.Length == 0 || line[0] == ' ' || line[0] == '\t' || line[0] == '#') continue;
-                    if (!line.StartsWith("status:", StringComparison.Ordinal)) continue;
-                    string val = line.Substring("status:".Length).Trim();
-                    // Strip an inline comment if present.
-                    int hash = val.IndexOf('#');
-                    if (hash >= 0) val = val.Substring(0, hash).Trim();
-                    return string.Equals(val, "open", StringComparison.Ordinal);
-                }
-                return false;
-            }
-            catch
-            {
-                return false;
-            }
-        }
+        static void WarnScan(string message) => _log.Warn($"ActiveEventsSystem: {message}");
     }
 }
