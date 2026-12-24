@@ -10,6 +10,12 @@ namespace CityStoryMod.Storyteller
     // Runs one child process to its end: UTF-8 text in on stdin, lines out from
     // stdout and stderr, and on cancel the whole process tree goes. Pure .NET,
     // so the test project can link it.
+    //
+    // Everything that waits on the child has a thread of its own instead of a
+    // thread pool worker. The game and its mods share that pool, and Mono adds
+    // workers to a busy one very slowly while the CPU is loaded, which it is
+    // with CS2 running. Queued there, the prompt went out only after Claude Code
+    // had given up waiting for it (3 s).
     public static class ChildProcess
     {
         const int TaskkillTimeoutMs = 5000;
@@ -18,8 +24,8 @@ namespace CityStoryMod.Storyteller
         const int CancelGraceMs = 3000;
 
         // Returns the exit code, or null when cancelled. `psi` must redirect all
-        // three streams. The line callbacks run on reader threads and stay silent
-        // once the run is cancelled. Throws what Process.Start throws.
+        // three streams. Each line callback runs on a reader thread of its own and
+        // stays silent once the run is cancelled. Throws what Process.Start throws.
         public static async Task<int?> RunAsync(
             ProcessStartInfo psi, string input,
             Action<string> onOutput, Action<string> onError, Action<string> warn,
@@ -35,32 +41,25 @@ namespace CityStoryMod.Storyteller
 
             var proc = new Process { StartInfo = psi };
             bool silenced = false;
-            proc.OutputDataReceived += (_, e) =>
-            {
-                if (e.Data != null && !Volatile.Read(ref silenced)) onOutput(e.Data);
-            };
-            proc.ErrorDataReceived += (_, e) =>
-            {
-                if (e.Data != null && !Volatile.Read(ref silenced)) onError(e.Data);
-            };
             try { proc.Start(); }
             catch
             {
                 proc.Dispose();
                 throw;
             }
-            proc.BeginOutputReadLine();
-            proc.BeginErrorReadLine();
 
-            // Neither is awaited on its own: a child that never reads its input,
-            // or a grandchild that keeps the output pipe open, would block them
-            // past a cancel. WaitForExit() returns only when the pipes are closed.
-            _ = Task.Run(() => WriteInput(proc, input, warn));
-            Task exited = Task.Run(() => proc.WaitForExit());
+            // Not awaited: a child that never reads its input would block it past
+            // a cancel. So would a grandchild that keeps an output pipe open, which
+            // is why a cancel doesn't wait for `exited` without a limit either.
+            _ = OnOwnThread(() => WriteInput(proc, input, warn));
+            Task exited = Task.WhenAll(
+                OnOwnThread(() => ReadLines(proc.StandardOutput, onOutput, () => Volatile.Read(ref silenced), warn)),
+                OnOwnThread(() => ReadLines(proc.StandardError, onError, () => Volatile.Read(ref silenced), warn)),
+                OnOwnThread(() => proc.WaitForExit()));
 
-            // Continuations must not run inside Cancel(), which the main thread calls.
-            var cancelled = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-            using (ct.Register(() => cancelled.TrySetResult(true)))
+            // The main thread calls Cancel(), so what follows must not run inside it.
+            var cancelled = new TaskCompletionSource<bool>();
+            using (ct.Register(() => OnOwnThread(() => cancelled.TrySetResult(true))))
                 await Task.WhenAny(exited, cancelled.Task);
 
             if (!ct.IsCancellationRequested)
@@ -72,12 +71,37 @@ namespace CityStoryMod.Storyteller
             }
 
             Volatile.Write(ref silenced, true);
-            await Task.Run(() => KillTree(proc, warn));
-            await Task.WhenAny(exited, Task.Delay(CancelGraceMs));
+            await OnOwnThread(() =>
+            {
+                KillTree(proc, warn);
+                Task.WaitAny(new[] { exited }, CancelGraceMs);
+            });
             if (!exited.IsCompleted)
                 warn("the process was stopped, but something it started still holds its output; not waiting for it.");
             _ = exited.ContinueWith(_ => proc.Dispose());
             return null;
+        }
+
+        static Task OnOwnThread(Action work) => Task.Factory.StartNew(
+            work, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+
+        // Keeps reading whatever happens to a line: a full pipe would stop the child.
+        static void ReadLines(StreamReader reader, Action<string> onLine, Func<bool> silenced, Action<string> warn)
+        {
+            while (true)
+            {
+                string line;
+                try { line = reader.ReadLine(); }
+                catch (Exception ex)
+                {
+                    if (!silenced()) warn($"reading the output failed: {ex.Message}");
+                    return;
+                }
+                if (line == null) return;
+                if (silenced()) continue;
+                try { onLine(line); }
+                catch (Exception ex) { warn($"handling a line of output failed: {ex.Message}"); }
+            }
         }
 
         static void WriteInput(Process proc, string input, Action<string> warn)

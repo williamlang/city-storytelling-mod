@@ -116,6 +116,7 @@ Clicking toggles the panel. The icon has two pulses, never both:
 - One `ChatRow` per message: the role (`user` / `assistant`) as a label, then the text. The text is shown exactly as received, with line breaks kept. It is **not** rendered as markdown; only coordinate pairs become links (see [Map coordinates](#map-coordinates)).
 - When `lastError` is not empty, a row labelled `error` shows it.
 - When `lastNotice` is not empty, a row labelled `note`, in neutral colours, follows.
+- Both have the structure of a `ChatRow`: the text sits in a `rowBody`. As a direct flex child of the row it doesn't wrap at the row's width in the game and runs under the scroll indicator.
 
 **Staying at the bottom.** Whenever the panel opens or the number of messages, `lastError` or `lastNotice` changes, set `scrollTop = scrollHeight - clientHeight` on each animation frame for 40 frames. One frame isn't enough because the game's UI lays new rows out over several frames, and stopping when `scrollHeight` stops changing gives up too early for the same reason. The subtraction matters: the runtime doesn't clamp `scrollTop`, so assigning `scrollHeight` scrolls past the end.
 

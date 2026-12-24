@@ -393,13 +393,17 @@ export function StorytellerToolbar() {
                 {lastError && (
                   <div className={`${styles.row} ${styles.errorRow}`}>
                     <span className={styles.role}>error</span>
-                    <span className={styles.text}>{lastError}</span>
+                    <div className={styles.rowBody}>
+                      <span className={styles.text}>{lastError}</span>
+                    </div>
                   </div>
                 )}
                 {lastNotice && (
                   <div className={`${styles.row} ${styles.noticeRow}`}>
                     <span className={styles.role}>note</span>
-                    <span className={styles.text}>{lastNotice}</span>
+                    <div className={styles.rowBody}>
+                      <span className={styles.text}>{lastNotice}</span>
+                    </div>
                   </div>
                 )}
               </div>

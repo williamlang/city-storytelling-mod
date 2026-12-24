@@ -29,7 +29,9 @@ namespace CityStoryMod.Storyteller
             _startedAtUtc = DateTime.UtcNow;
             CancellationToken token = _cts.Token;
             DateTime startedAt = _startedAtUtc;
-            _task = Task.Run(async () =>
+            // On a thread of its own: the pool is shared with the game, and a run
+            // could sit in its queue for many seconds (see ChildProcess).
+            _task = Task.Factory.StartNew(async () =>
             {
                 RunResult result;
                 try
@@ -48,7 +50,7 @@ namespace CityStoryMod.Storyteller
                     result = RunResult.Failed(RunError.Describe(ex));
                 }
                 return result.WithDuration(DateTime.UtcNow - startedAt);
-            });
+            }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default).Unwrap();
             return true;
         }
 

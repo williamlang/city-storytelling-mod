@@ -311,6 +311,10 @@ public static class ChildProcess        // the process itself
 
 Why stdin: it avoids every Windows quoting problem with free-form text. Why `acceptEdits`: print mode has nobody to ask, so without it canon writes are silently refused. The city's scaffolded `.claude/settings.json` ([20](20-template-commands-and-files.md)) allows the narrower git commands. Why `--verbose`: `-p` requires it for `stream-json`. Why `--resume` and not `--continue`: the latter takes the newest session in the folder, which may be an autonomous run's or one the player had in a terminal.
 
+### Threads
+
+The write to stdin, the two readers, the wait for the exit and the cancel work each run on a thread of their own (`TaskCreationOptions.LongRunning`), never on a thread pool worker, and so do the continuations after them. The game and its mods share that pool. When its workers are busy and the CPU is above 80 %, Mono adds new ones only after many seconds, while Claude Code gives up on stdin after 3 s and exits with `Input must be provided either through stdin or as a prompt argument`. For the same reason the readers are plain `ReadLine` loops, not `BeginOutputReadLine`, which reads on pool workers under Mono. A reader carries on when a callback throws, because a full pipe would stop the child.
+
 ### Cancel
 
 `ChildProcess.RunAsync` waits for the process to exit and its output pipes to close, or for the token, whichever comes first. npm installs `claude` as a `.cmd`, so the process started is `cmd.exe` and the one doing the work is its child; killing only the first would leave the second writing files. On cancel:
@@ -320,7 +324,7 @@ Why stdin: it avoids every Windows quoting problem with free-form text. Why `acc
 3. Wait up to 3 s for the pipes to close. If something still holds them, log that and leave it; the process object is disposed once they close.
 4. Return null, which the runner reports as cancelled.
 
-`Cancel` is called on the main thread, so none of this may run inside the token's callback: it only completes a `TaskCompletionSource` that continues asynchronously. The write to stdin isn't awaited either, because a child that never reads would block it.
+`Cancel` is called on the main thread, so none of this may run inside the token's callback: it only starts a thread, which completes a `TaskCompletionSource` and carries on from there. The write to stdin isn't awaited either, because a child that never reads would block it.
 
 ### Output
 
@@ -420,6 +424,7 @@ Prompts typed into the panel, slash commands among them, and the quickstart foun
 - A child that dumps its stdin as hex shows the UTF-8 bytes of a prompt with accents, CJK and an emoji, and no `EF-BB-BF` (outside the game, only in a console that isn't set to UTF-8).
 - Cancel while the batch file's child sleeps: returns null and the child is gone, also when it never read a large input.
 - Cancel when the child was detached (`cmd /c start /b …`) and still holds stdout: returns null within seconds, with a warning.
+- With the thread pool capped at its minimum and every worker blocked: input, both outputs, exit code and cancel all still work. These tests may not run in parallel with others.
 
 The conversation classes and `ClaudeCliRunner` have no automated tests. Check each in-game: a chat prompt that reads and writes a file, a follow-up that depends on it, a wrong key (visible error, no retries), and Cancel mid-run.
 

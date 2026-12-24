@@ -197,7 +197,7 @@ One instance exists, `Mod.Storyteller`, created in `Mod.OnLoad` before the syste
 
 ### One run at a time
 
-The gate is the in-process `Task` reference in `RunSlot`, not a lock file: one CS2 process owns the city folder, and a crash takes the task with it, so there is no stale lock to clean up.
+The gate is the in-process `Task` reference in `RunSlot`, not a lock file: one CS2 process owns the city folder, and a crash takes the task with it, so there is no stale lock to clean up. The run starts on a thread of its own, not on a thread pool worker: the pool is shared with the game and can be busy for many seconds ([14](14-llm-providers.md#threads)).
 
 | State | `IsRunning` | Leaves by |
 |---|---|---|
@@ -211,7 +211,7 @@ A completed run keeps the slot until `Tick` has drained it. A second run let in 
 
 1. If `IsRunning`, log and return `false`. Nothing is queued.
 2. Raise `RunStarted(runName)`.
-3. Create a `CancellationTokenSource`, record the UTC start time, and `Task.Run` a wrapper that awaits `func(token)` and stamps the duration. An `OperationCanceledException` becomes `RunResult.Cancelled()` if the token was cancelled; without that it is a timeout from inside the run and counts as a failure. Any other exception becomes `RunResult.Failed(RunError.Describe(ex))`, and the full exception with its stack is logged as a warning. The task itself never faults.
+3. Create a `CancellationTokenSource`, record the UTC start time, and start a wrapper (`LongRunning`, unwrapped) that awaits `func(token)` and stamps the duration. An `OperationCanceledException` becomes `RunResult.Cancelled()` if the token was cancelled; without that it is a timeout from inside the run and counts as a failure. Any other exception becomes `RunResult.Failed(RunError.Describe(ex))`, and the full exception with its stack is logged as a warning. The task itself never faults.
 4. Return `true`.
 
 `Cancel()` does nothing when idle, otherwise it cancels the token. The run ends when the awaited HTTP call or process notices.
