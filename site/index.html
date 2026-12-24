@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ghostwriter, a story mod for Cities: Skylines II</title>
+<meta name="description" content="A Cities: Skylines II mod that reads your city as you play and writes the people, politics and events behind it.">
+<meta property="og:title" content="Ghostwriter for Cities: Skylines II">
+<meta property="og:description" content="You build the city. Ghostwriter writes its story.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://williamlang.github.io/city-storytelling-mod/">
+<meta property="og:image" content="https://williamlang.github.io/city-storytelling-mod/img/og.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="img/ghost.png" type="image/png">
+<link rel="preload" href="fonts/overpass-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<main id="main">
+<section class="hero">
+  <div class="hero-text">
+    <header class="top">
+      <a class="brand" href="./"><img src="img/ghost.png" alt="" width="44" height="44">Ghostwriter</a>
+      <nav aria-label="Main">
+        <a href="#setup">Set up</a>
+        <a href="#models">Models</a>
+        <a href="https://github.com/williamlang/city-storytelling-mod">GitHub</a>
+      </nav>
+    </header>
+
+    <h1><span>You build the city.</span> <span>Ghostwriter writes its story.</span></h1>
+    <p class="lede">A Cities: Skylines II mod that reads your city as you play. A language model you choose then writes the people, politics and events behind it.</p>
+    <p class="actions">
+      <a class="button" href="https://mods.paradoxplaza.com/mods/145605/Windows">Get it on Paradox Mods</a>
+      <span>Free and open source. You bring the model.</span>
+    </p>
+
+    <div class="story">
+      <p class="story-text">Halverson Civil’s site office sits on the <a class="mark" href="#map" data-place="office">north bank by the interchange</a>. The firm holds a 14-acre option on the old <a class="mark" href="#map" data-place="yard">Conrail yard</a>. If the rezoning carries, the first subdivision goes on <a class="mark" href="#map" data-place="flats">the flats off Loon Lane</a>. Nobody has told <a class="mark" href="#map" data-place="riverside">Riverside</a>, where the mill workers’ grandchildren still live.</p>
+      <p class="story-note">From a sample city. In the game, places in the story link to the map the same way.</p>
+    </div>
+  </div>
+
+  <div class="map" id="map">
+    <svg viewBox="-1700 -1650 3500 3300" preserveAspectRatio="xMidYMid slice" role="img" aria-label="Plan of the sample city: a river running east to west, a rail line, and districts coloured by zoning">
+      <g id="world">
+<!-- map:start -->
+<path class="wood" d="M-2600-2100h1500c-60 260-330 280-520 420s-420 160-980 220zM1500-2100h1200v560c-300 40-420-60-640-120s-420-200-560-440zM-2600 700c300-60 520 60 640 260s-40 480-240 620-300 300-400 520zM1500 900c260-140 480-60 700 40s300 60 500 20v1200h-900c-120-240-60-420-180-640s-260-420-120-620z"/>
+<path class="field" d="M-1480 960l560-76 60 330-590 94zM-1160 1390l700-60 40 420-700 60zM-300 1380l560-120 80 380-600 90zM820 820l420-40 40 420-420 40z"/>
+<path class="furrow" d="M-1474 1010l566 -77M-1154 1448l700-60M-1470 1058l566 -77M-1148 1506l700-60M-1466 1106l566 -77M-1142 1564l700-60M-1462 1154l566 -77M-1136 1622l700-60M-1458 1202l566 -77M-1130 1680l700-60M-1454 1250l566 -77M-1124 1738l700-60"/>
+<path class="bank" d="M-2700-430C-2100-420-1700-840-1200-770S-500-560-60-640 420-860 820-800s520 230 900 170 560-330 1100-300"/>
+<path class="river" d="M-2700-430C-2100-420-1700-840-1200-770S-500-560-60-640 420-860 820-800s520 230 900 170 560-330 1100-300"/>
+<path class="rail" d="M430 2100C420 1500 400 1000 430 600S500-100 480-560 380-1500 400-2100"/>
+<path class="sleepers" d="M430 2100C420 1500 400 1000 430 600S500-100 480-560 380-1500 400-2100"/>
+<path class="street" d="M-2700 210C-2000 160-1500 140-480 150S600 170 960 160s1100 40 1800-60M-1480 1330C-1000 1370-700 1330-430 1335S160 1210 430 990s360-240 520-250M-41 1290V160M-456 160V-430M-1260-700C-1240-300-1250 200-1240 560S-1360 1000-1480 1330"/>
+<path class="avenue" d="M960 1150C940 800 960 400 960 160S970-500 960-820 950-1200 950-1500 960-1900 960-2200M31 160V-640C31-900-70-1100-120-1395"/>
+<path class="ramp" d="M970 -1356a40 40 0 1 0 80 0a40 40 0 1 0 -80 0M958 -1208C990 -1258 1120 -1378 1220 -1414M930 -1356a40 40 0 1 0 -80 0a40 40 0 1 0 80 0M942 -1208C910 -1258 780 -1378 680 -1414M970 -1500a40 40 0 1 0 80 0a40 40 0 1 0 -80 0M958 -1648C990 -1598 1120 -1478 1220 -1442M930 -1500a40 40 0 1 0 -80 0a40 40 0 1 0 80 0M942 -1648C910 -1598 780 -1478 680 -1442"/>
+<path class="casing" d="M-2700-1240C-1900-1300-900-1420 0-1400s900-60 1500 0 800 60 1300 20"/>
+<path class="highway" d="M-2700-1240C-1900-1300-900-1420 0-1400s900-60 1500 0 800 60 1300 20"/>
+<g transform="translate(-420 -400) rotate(0)"><path class="block" d="M0 0h200v220h-200zM234 0h200v220h-200zM468 0h200v220h-200zM0 254h200v220h-200zM234 254h200v220h-200zM468 254h200v220h-200z"/><path class="com" d="M8 8h32v96h-32zM52 8h27v94h-27zM121 8h38v85h-38zM8 130h46v82h-46zM65 129h35v83h-35zM111 132h48v80h-48zM242 8h29v83h-29zM277 8h29v87h-29zM311 8h42v96h-42zM362 8h35v79h-35zM242 138h34v74h-34zM285 114h36v98h-36zM328 116h33v96h-33zM369 130h31v82h-31zM476 8h44v91h-44zM529 8h45v95h-45zM582 8h43v93h-43zM633 8h27v97h-27zM476 134h31v78h-31zM517 141h31v71h-31zM560 136h46v76h-46zM616 133h37v79h-37zM8 262h49v76h-49zM67 262h37v78h-37zM111 262h29v81h-29zM150 262h42v92h-42zM8 394h41v72h-41zM60 372h41v94h-41zM111 368h37v98h-37zM155 372h33v94h-33zM242 262h51v71h-51zM299 262h51v77h-51zM362 262h43v86h-43zM242 396h27v70h-27zM279 386h28v80h-28zM319 380h31v86h-31zM358 394h40v72h-40zM476 262h37v75h-37zM524 262h37v73h-37zM567 262h41v74h-41zM615 262h43v83h-43zM476 388h44v78h-44zM530 379h41v87h-41zM580 390h33v76h-33zM624 387h27v79h-27z"/></g>
+<path class="civic" d="M-128-330h76v70h-76zM-112-346h44v16h-44z"/>
+<g transform="translate(-1210 -420) rotate(0)"><path class="block" d="M0 0h160v108h-160zM186 0h160v108h-160zM372 0h160v108h-160zM558 0h160v108h-160zM0 134h160v108h-160zM186 134h160v108h-160zM372 134h160v108h-160zM558 134h160v108h-160zM0 268h160v108h-160zM186 268h160v108h-160zM372 268h160v108h-160zM558 268h160v108h-160zM0 402h160v108h-160zM186 402h160v108h-160zM372 402h160v108h-160zM558 402h160v108h-160z"/><path class="res" d="M8 8h23v33h-23zM43 8h18v34h-18zM69 8h27v25h-27zM108 8h19v26h-19zM36 68h19v32h-19zM60 69h23v31h-23zM124 78h19v22h-19zM194 8h24v32h-24zM228 8h20v30h-20zM253 8h27v29h-27zM291 8h26v29h-26zM194 67h26v33h-26zM262 68h23v32h-23zM295 68h25v32h-25zM380 8h21v27h-21zM411 8h26v27h-26zM447 8h22v30h-22zM475 8h27v31h-27zM380 77h21v23h-21zM409 70h20v30h-20zM441 70h28v30h-28zM478 76h27v24h-27zM566 8h22v24h-22zM595 8h18v27h-18zM622 8h26v26h-26zM654 8h24v28h-24zM684 8h20v27h-20zM566 73h21v27h-21zM594 68h25v32h-25zM629 76h28v24h-28zM667 76h22v24h-22zM8 142h20v28h-20zM36 142h18v26h-18zM66 142h18v26h-18zM92 142h22v29h-22zM121 142h24v31h-24zM8 201h19v33h-19zM33 209h22v25h-22zM66 209h18v25h-18zM96 208h21v26h-21zM122 204h24v30h-24zM194 142h22v24h-22zM221 142h27v32h-27zM255 142h20v33h-20zM281 142h23v31h-23zM221 206h25v28h-25zM254 208h26v26h-26zM285 205h25v29h-25zM320 210h18v24h-18zM380 142h21v27h-21zM409 142h24v23h-24zM475 142h19v28h-19zM504 142h20v28h-20zM380 204h25v30h-25zM415 210h19v24h-19zM440 211h19v23h-19zM469 209h25v25h-25zM566 142h20v24h-20zM592 142h19v33h-19zM616 142h28v26h-28zM655 142h21v30h-21zM685 142h25v34h-25zM566 211h22v23h-22zM594 201h27v33h-27zM630 205h27v29h-27zM662 211h22v23h-22zM44 276h22v28h-22zM72 276h24v26h-24zM102 276h25v32h-25zM133 276h19v34h-19zM8 341h22v27h-22zM36 342h23v26h-23zM65 343h21v25h-21zM93 338h22v30h-22zM123 335h19v33h-19zM194 276h21v29h-21zM227 276h22v32h-22zM259 276h25v31h-25zM293 276h24v23h-24zM194 343h24v25h-24zM229 346h23v22h-23zM291 345h27v23h-27zM380 276h19v27h-19zM410 276h24v31h-24zM443 276h22v30h-22zM473 276h25v23h-25zM380 343h28v25h-28zM414 345h23v23h-23zM447 344h23v24h-23zM479 342h19v26h-19zM566 276h20v32h-20zM635 276h23v28h-23zM666 276h22v25h-22zM566 336h25v32h-25zM596 345h22v23h-22zM624 336h21v32h-21zM654 340h28v28h-28zM8 410h18v31h-18zM34 410h24v26h-24zM123 410h20v29h-20zM8 479h27v23h-27zM43 479h26v23h-26zM80 468h18v34h-18zM104 472h24v30h-24zM194 410h23v25h-23zM225 410h27v29h-27zM258 410h18v24h-18zM287 410h24v32h-24zM318 410h20v22h-20zM194 475h19v27h-19zM249 476h24v26h-24zM309 476h23v26h-23zM380 410h18v32h-18zM404 410h22v34h-22zM434 410h25v23h-25zM470 410h27v29h-27zM506 410h18v24h-18zM380 478h25v24h-25zM411 478h28v24h-28zM447 472h21v30h-21zM478 480h23v22h-23zM566 410h21v23h-21zM593 410h19v29h-19zM621 410h19v31h-19zM650 410h27v24h-27zM684 410h22v29h-22zM566 476h27v26h-27zM600 476h25v26h-25zM634 469h27v33h-27zM669 475h26v27h-26z"/></g>
+<g transform="translate(-440 215) rotate(0)"><path class="block" d="M0 0h180v112h-180zM206 0h180v112h-180zM412 0h180v112h-180zM618 0h180v112h-180zM0 138h180v112h-180zM206 138h180v112h-180zM412 138h180v112h-180zM618 138h180v112h-180zM0 276h180v112h-180zM206 276h180v112h-180zM412 276h180v112h-180zM618 276h180v112h-180z"/><path class="res" d="M8 8h21v22h-21zM38 8h23v30h-23zM70 8h21v32h-21zM97 8h23v33h-23zM130 8h25v32h-25zM8 77h21v27h-21zM40 82h18v22h-18zM214 8h25v33h-25zM248 8h21v24h-21zM281 8h26v31h-26zM312 8h24v27h-24zM346 8h25v30h-25zM241 81h24v23h-24zM271 82h25v22h-25zM303 72h26v32h-26zM336 75h24v29h-24zM420 8h21v23h-21zM482 8h18v31h-18zM510 8h20v34h-20zM541 8h22v26h-22zM420 75h27v29h-27zM456 77h23v27h-23zM490 82h23v22h-23zM521 70h18v34h-18zM547 75h25v29h-25zM626 8h22v32h-22zM653 8h24v25h-24zM685 8h23v30h-23zM720 8h27v25h-27zM757 8h20v27h-20zM626 78h25v26h-25zM662 72h23v32h-23zM691 74h20v30h-20zM721 82h20v22h-20zM748 77h20v27h-20zM8 146h21v26h-21zM37 146h21v28h-21zM94 146h21v24h-21zM123 146h28v24h-28zM8 217h25v25h-25zM44 218h21v24h-21zM77 209h18v33h-18zM132 216h24v26h-24zM214 146h25v24h-25zM246 146h26v25h-26zM281 146h22v27h-22zM312 146h23v33h-23zM345 146h24v32h-24zM214 209h24v33h-24zM247 209h21v33h-21zM274 219h21v23h-21zM306 217h28v25h-28zM340 219h21v23h-21zM420 146h22v29h-22zM451 146h26v25h-26zM483 146h20v22h-20zM513 146h27v32h-27zM551 146h23v32h-23zM420 214h25v28h-25zM454 212h26v30h-26zM486 208h20v34h-20zM511 215h21v27h-21zM541 214h24v28h-24zM658 146h22v29h-22zM686 146h26v23h-26zM723 146h21v31h-21zM750 146h22v24h-22zM626 216h22v26h-22zM653 208h20v34h-20zM681 217h18v25h-18zM711 211h26v31h-26zM744 217h28v25h-28zM8 284h26v28h-26zM41 284h20v25h-20zM96 284h20v25h-20zM121 284h26v28h-26zM8 351h20v29h-20zM35 349h19v31h-19zM65 350h27v30h-27zM102 357h27v23h-27zM135 357h27v23h-27zM214 284h23v30h-23zM246 284h24v32h-24zM275 284h23v25h-23zM308 284h18v30h-18zM339 284h20v23h-20zM214 351h19v29h-19zM239 357h20v23h-20zM324 358h25v22h-25zM420 284h23v26h-23zM455 284h21v24h-21zM488 284h25v31h-25zM521 284h22v30h-22zM420 355h27v25h-27zM455 350h21v30h-21zM486 352h27v28h-27zM521 350h24v30h-24zM552 348h26v32h-26zM626 284h23v29h-23zM656 284h27v26h-27zM690 284h20v31h-20zM721 284h19v30h-19zM748 284h24v29h-24zM626 354h27v26h-27zM662 354h18v26h-18zM689 348h19v32h-19zM715 350h23v30h-23zM747 351h18v29h-18z"/></g>
+<g transform="translate(-1210 185) rotate(0)"><path class="block" d="M0 0h160v90h-160zM186 0h160v90h-160zM372 0h160v90h-160zM558 0h160v90h-160z"/><path class="com" d="M8 8h42v31h-42zM60 8h41v32h-41zM108 8h36v31h-36zM8 53h56v29h-56zM194 8h32v31h-32zM290 8h47v29h-47zM262 53h41v29h-41zM380 8h35v31h-35zM421 8h56v36h-56zM380 53h49v29h-49zM438 50h43v32h-43zM491 47h31v35h-31zM566 8h56v35h-56zM630 8h57v30h-57zM566 51h31v31h-31zM604 47h46v35h-46z"/></g>
+<g transform="translate(-1190 330) rotate(2)"><path class="block" d="M0 0h190v112h-190zM216 0h190v112h-190zM432 0h190v112h-190zM0 138h190v112h-190zM216 138h190v112h-190zM432 138h190v112h-190zM0 276h190v112h-190zM216 276h190v112h-190zM432 276h190v112h-190z"/><path class="res" d="M141 8h28v32h-28zM8 78h26v26h-26zM42 78h20v26h-20zM68 75h19v29h-19zM126 76h25v28h-25zM224 8h21v32h-21zM255 8h26v31h-26zM286 8h18v30h-18zM313 8h28v29h-28zM348 8h25v23h-25zM379 8h19v25h-19zM224 80h23v24h-23zM257 73h24v31h-24zM288 80h24v24h-24zM359 78h22v26h-22zM440 8h24v26h-24zM475 8h26v24h-26zM536 8h28v26h-28zM571 8h26v28h-26zM472 79h23v25h-23zM503 78h22v26h-22zM534 77h24v27h-24zM565 81h27v23h-27zM37 146h23v30h-23zM69 146h21v31h-21zM97 146h21v28h-21zM128 146h27v27h-27zM162 146h20v30h-20zM8 214h20v28h-20zM35 213h24v29h-24zM68 212h25v30h-25zM100 211h27v31h-27zM139 218h18v24h-18zM224 146h20v25h-20zM253 146h27v26h-27zM286 146h27v33h-27zM322 146h20v30h-20zM352 146h20v30h-20zM224 216h21v26h-21zM251 220h22v22h-22zM283 212h21v30h-21zM314 211h19v31h-19zM341 214h26v28h-26zM374 211h21v31h-21zM472 146h20v31h-20zM499 146h22v28h-22zM565 146h23v23h-23zM440 218h22v24h-22zM467 208h18v34h-18zM522 219h25v23h-25zM553 211h26v31h-26zM8 284h26v28h-26zM43 284h23v31h-23zM104 284h19v27h-19zM133 284h21v28h-21zM159 284h22v23h-22zM8 350h23v30h-23zM42 356h26v24h-26zM136 352h26v28h-26zM253 284h24v23h-24zM289 284h20v30h-20zM321 284h21v26h-21zM352 284h19v22h-19zM255 353h25v27h-25zM287 356h27v24h-27zM321 353h26v27h-26zM354 348h24v32h-24zM440 284h22v27h-22zM472 284h24v30h-24zM504 284h22v30h-22zM537 284h27v30h-27zM440 356h23v24h-23zM473 352h24v28h-24zM503 349h22v31h-22zM536 354h20v26h-20zM562 358h22v22h-22z"/></g>
+<g transform="translate(1000 -440) rotate(3)"><path class="block" d="M0 0h168v116h-168zM194 0h168v116h-168zM388 0h168v116h-168zM582 0h168v116h-168zM776 0h168v116h-168zM0 142h168v116h-168zM194 142h168v116h-168zM388 142h168v116h-168zM582 142h168v116h-168zM776 142h168v116h-168zM0 284h168v116h-168zM194 284h168v116h-168zM388 284h168v116h-168zM582 284h168v116h-168zM776 284h168v116h-168zM0 426h168v116h-168zM194 426h168v116h-168zM388 426h168v116h-168zM582 426h168v116h-168zM776 426h168v116h-168z"/><path class="res" d="M8 8h18v29h-18zM35 8h20v27h-20zM67 8h26v22h-26zM100 8h25v33h-25zM137 8h20v22h-20zM8 82h20v26h-20zM37 83h26v25h-26zM68 76h20v32h-20zM94 76h23v32h-23zM128 83h18v25h-18zM202 8h23v26h-23zM231 8h21v27h-21zM258 8h19v26h-19zM283 8h20v30h-20zM311 8h20v27h-20zM202 78h24v30h-24zM231 75h22v33h-22zM261 76h23v32h-23zM296 83h24v25h-24zM330 78h24v30h-24zM396 8h21v29h-21zM424 8h21v27h-21zM455 8h19v24h-19zM482 8h24v22h-24zM513 8h25v27h-25zM396 84h18v24h-18zM421 83h23v25h-23zM454 77h22v31h-22zM483 82h24v26h-24zM517 84h22v24h-22zM590 8h25v27h-25zM620 8h23v29h-23zM649 8h23v29h-23zM683 8h23v30h-23zM718 8h21v25h-21zM590 78h22v30h-22zM623 83h21v25h-21zM652 81h20v27h-20zM684 80h19v28h-19zM709 76h18v32h-18zM784 8h25v31h-25zM815 8h24v29h-24zM844 8h20v29h-20zM872 8h20v31h-20zM900 8h20v30h-20zM784 75h26v33h-26zM815 84h25v24h-25zM849 76h25v32h-25zM885 85h21v23h-21zM916 80h20v28h-20zM8 150h20v32h-20zM35 150h22v24h-22zM91 150h24v27h-24zM123 150h25v28h-25zM8 226h18v24h-18zM59 227h24v23h-24zM90 226h21v24h-21zM123 220h18v30h-18zM255 150h19v23h-19zM317 150h25v22h-25zM202 228h23v22h-23zM235 216h24v34h-24zM270 220h26v30h-26zM304 225h24v25h-24zM334 221h20v29h-20zM396 150h18v31h-18zM424 150h23v32h-23zM457 150h22v27h-22zM487 150h25v27h-25zM519 150h21v23h-21zM396 225h23v25h-23zM425 225h24v25h-24zM455 220h24v30h-24zM489 218h22v32h-22zM522 218h19v32h-19zM590 150h22v27h-22zM621 150h21v25h-21zM649 150h26v32h-26zM685 150h22v33h-22zM718 150h19v26h-19zM590 222h25v28h-25zM622 227h18v23h-18zM646 224h19v26h-19zM672 221h25v29h-25zM702 219h21v31h-21zM784 150h22v31h-22zM816 150h20v24h-20zM844 150h20v27h-20zM873 150h24v30h-24zM908 150h20v27h-20zM784 224h24v26h-24zM819 223h18v27h-18zM848 225h19v25h-19zM877 217h24v33h-24zM907 217h24v33h-24zM8 292h26v23h-26zM41 292h22v33h-22zM75 292h25v27h-25zM108 292h26v25h-26zM139 292h21v26h-21zM8 366h22v26h-22zM35 362h22v30h-22zM65 361h18v31h-18zM202 292h19v33h-19zM226 292h22v25h-22zM256 292h21v29h-21zM284 292h26v30h-26zM322 292h22v33h-22zM202 359h22v33h-22zM234 363h26v29h-26zM267 359h21v33h-21zM293 368h22v24h-22zM327 367h25v25h-25zM396 292h23v25h-23zM427 292h25v33h-25zM458 292h21v31h-21zM484 292h22v25h-22zM512 292h20v23h-20zM396 362h23v30h-23zM454 363h25v29h-25zM488 364h23v28h-23zM522 370h19v22h-19zM590 292h24v32h-24zM620 292h25v26h-25zM656 292h19v33h-19zM683 292h24v30h-24zM717 292h23v32h-23zM590 365h23v27h-23zM649 368h22v24h-22zM676 368h20v24h-20zM706 366h22v26h-22zM784 292h23v24h-23zM816 292h23v24h-23zM845 292h25v30h-25zM875 292h22v27h-22zM907 292h20v23h-20zM784 365h19v27h-19zM813 358h21v34h-21zM841 370h22v22h-22zM868 361h22v31h-22zM902 360h24v32h-24zM8 434h23v23h-23zM39 434h24v23h-24zM105 434h21v25h-21zM136 434h23v23h-23zM8 502h18v32h-18zM34 504h24v30h-24zM66 510h20v24h-20zM96 507h18v27h-18zM125 508h19v26h-19zM202 434h26v29h-26zM239 434h24v23h-24zM271 434h22v30h-22zM297 434h24v33h-24zM328 434h25v31h-25zM202 511h26v23h-26zM240 510h21v24h-21zM271 502h21v32h-21zM299 508h26v26h-26zM334 506h20v28h-20zM396 434h20v26h-20zM422 434h21v33h-21zM451 434h23v30h-23zM486 434h23v27h-23zM515 434h24v26h-24zM396 501h25v33h-25zM431 506h23v28h-23zM466 508h25v26h-25zM502 502h20v32h-20zM530 509h18v25h-18zM590 434h24v33h-24zM623 434h20v27h-20zM652 434h20v25h-20zM680 434h22v27h-22zM712 434h19v28h-19zM590 506h23v28h-23zM624 505h26v29h-26zM662 502h18v32h-18zM690 510h24v24h-24zM723 509h19v25h-19zM784 434h24v31h-24zM844 434h21v28h-21zM871 434h24v22h-24zM902 434h22v25h-22zM813 505h19v29h-19zM837 509h24v25h-24zM871 501h21v33h-21zM899 500h18v34h-18z"/></g>
+<g transform="translate(1010 230) rotate(0)"><path class="block" d="M0 0h168v116h-168zM194 0h168v116h-168zM388 0h168v116h-168zM582 0h168v116h-168zM0 142h168v116h-168zM194 142h168v116h-168zM388 142h168v116h-168zM582 142h168v116h-168zM0 284h168v116h-168zM194 284h168v116h-168zM388 284h168v116h-168zM582 284h168v116h-168z"/><path class="res" d="M97 8h24v26h-24zM131 8h22v29h-22zM8 75h22v33h-22zM37 83h19v25h-19zM62 86h21v22h-21zM93 80h23v28h-23zM126 86h26v22h-26zM202 8h25v25h-25zM238 8h22v27h-22zM272 8h20v25h-20zM298 8h23v34h-23zM328 8h23v32h-23zM202 77h19v31h-19zM229 83h23v25h-23zM259 82h24v26h-24zM289 74h26v34h-26zM326 83h24v25h-24zM462 8h25v33h-25zM493 8h22v24h-22zM396 79h20v29h-20zM423 82h22v26h-22zM452 85h21v23h-21zM481 78h24v30h-24zM511 81h22v27h-22zM590 8h24v25h-24zM624 8h20v25h-20zM653 8h21v25h-21zM679 8h23v29h-23zM714 8h21v23h-21zM590 78h18v30h-18zM618 85h19v23h-19zM645 76h26v32h-26zM679 76h24v32h-24zM712 83h24v25h-24zM43 150h22v25h-22zM76 150h23v24h-23zM109 150h18v29h-18zM138 150h20v31h-20zM8 221h19v29h-19zM39 224h25v26h-25zM71 224h19v26h-19zM97 217h21v33h-21zM125 222h23v28h-23zM232 150h20v34h-20zM258 150h21v24h-21zM285 150h23v23h-23zM314 150h22v27h-22zM202 226h20v24h-20zM231 220h24v30h-24zM264 222h19v28h-19zM289 219h26v31h-26zM327 221h23v29h-23zM396 150h23v32h-23zM430 150h24v32h-24zM463 150h21v29h-21zM492 150h23v24h-23zM521 150h23v23h-23zM396 219h25v31h-25zM427 225h24v25h-24zM461 218h20v32h-20zM489 225h20v25h-20zM516 223h21v27h-21zM590 150h18v26h-18zM617 150h24v24h-24zM649 150h21v24h-21zM680 150h22v29h-22zM590 219h22v31h-22zM619 222h20v28h-20zM647 221h21v29h-21zM711 218h19v32h-19zM8 292h25v33h-25zM42 292h21v29h-21zM72 292h20v32h-20zM99 292h26v22h-26zM133 292h24v32h-24zM8 367h20v25h-20zM34 364h23v28h-23zM68 364h25v28h-25zM102 368h21v24h-21zM202 292h23v26h-23zM231 292h21v22h-21zM262 292h23v27h-23zM290 292h25v29h-25zM327 292h22v25h-22zM202 369h19v23h-19zM232 362h23v30h-23zM288 364h24v28h-24zM323 362h24v30h-24zM396 292h25v34h-25zM432 292h20v31h-20zM459 292h25v23h-25zM496 292h26v22h-26zM431 360h26v32h-26zM462 364h20v28h-20zM522 363h20v29h-20zM590 292h25v34h-25zM623 292h19v33h-19zM650 292h19v29h-19zM680 292h21v33h-21zM711 292h25v26h-25zM590 358h25v34h-25zM624 367h19v25h-19zM649 361h26v31h-26zM685 360h25v32h-25zM718 364h22v28h-22z"/></g>
+<g transform="translate(800 -420) rotate(0)"><path class="block" d="M0 0h124v116h-124zM0 142h124v116h-124zM0 284h124v116h-124zM0 426h124v116h-124z"/><path class="com" d="M8 8h35v36h-35zM52 8h42v36h-42zM8 76h34v32h-34zM49 69h48v39h-48zM8 150h50v33h-50zM64 150h39v32h-39zM8 210h39v40h-39zM56 215h35v35h-35zM8 292h36v35h-36zM55 292h49v35h-49zM54 357h49v35h-49zM8 434h45v33h-45z"/></g>
+<path class="siding" d="M452 760C520 700 530 600 540 480S560 230 500 120M446 800C560 720 575 600 585 480S600 260 505 90M440 840C610 740 622 600 630 480S640 280 512 60"/>
+<path class="ind" d="M690 300h110v64H690zM700 420h96v120h-96zM690 600h70v44h-70z"/>
+<g transform="translate(-900 -1230) rotate(-2)"><path class="block" d="M0 0h150v130h-150zM184 0h150v130h-150zM368 0h150v130h-150zM552 0h150v130h-150zM0 164h150v130h-150zM184 164h150v130h-150zM368 164h150v130h-150zM552 164h150v130h-150z"/><path class="off" d="M8 8h51v43h-51zM65 8h51v48h-51zM8 76h60v46h-60zM77 75h51v47h-51zM192 8h50v45h-50zM248 8h49v52h-49zM192 82h64v40h-64zM263 74h54v48h-54zM376 8h60v38h-60zM446 8h50v44h-50zM431 79h54v43h-54zM560 8h61v47h-61zM632 8h62v51h-62zM560 83h51v39h-51zM621 73h47v49h-47zM8 172h44v49h-44zM61 172h58v47h-58zM67 245h57v41h-57zM192 172h58v42h-58zM261 172h46v45h-46zM192 246h64v40h-64zM268 239h58v47h-58zM376 172h65v49h-65zM448 172h60v40h-60zM376 235h56v51h-56zM440 246h45v40h-45zM560 172h53v45h-53zM621 172h58v50h-58zM560 239h47v47h-47zM616 239h65v47h-65z"/></g>
+<path class="block" d="M690-1240h220v210H690z"/><path class="ind" d="M790-1160h60v42h-60zM704-1226h130v40H704zM704-1168h52v96h-52zM784-1086h104v36H784z"/>
+<g transform="translate(90 -1250) rotate(0)"><path class="block" d="M0 0h120v120h-120zM148 0h120v120h-120zM0 148h120v120h-120zM148 148h120v120h-120z"/><path class="ind" d="M8 8h50v45h-50zM67 8h45v46h-45zM8 67h61v45h-61zM156 8h40v42h-40zM206 8h54v50h-54zM8 156h43v38h-43zM57 156h55v44h-55zM8 215h55v45h-55zM156 156h60v38h-60zM156 214h43v46h-43zM206 214h54v46h-54z"/></g>
+<path class="plan" d="M-800 1318V1090q0-60 60-60h560q60 0 60 60v205M-800 1180h680M-615 1030v292M-430 1030v292M-275 1030v285"/>
+<!-- map:end -->
+      </g>
+    </svg>
+    <div class="pins" id="pins" aria-hidden="true"></div>
+    <button type="button" class="reset" id="reset" hidden>Show the whole city</button>
+  </div>
+</section>
+
+<section class="wrap notice">
+  <h2>It works from what you did</h2>
+  <p class="intro">Every few minutes the mod saves a snapshot of the city: districts, buildings, pollution, crime, land value, who moved in and who left. Ghostwriter reads that, and what changed since the last one.</p>
+  <div class="pairs" role="table" aria-label="What happens in the city and what the story does with it">
+    <div role="row" class="pairs-head"><span role="columnheader">In your city</span><span role="columnheader">In the story</span></div>
+    <div role="row"><p role="cell">You rename a high school.</p><p role="cell">The name becomes fact, and someone in town knows how it got there.</p></div>
+    <div role="row"><p role="cell">You clear three blocks and build somewhere else.</p><p role="cell">The people who lived there went somewhere too, and they remember who signed off on it.</p></div>
+    <div role="row"><p role="cell">You put a factory beside a neighbourhood.</p><p role="cell">The street with the worst noise readings now has a spokesperson.</p></div>
+    <div role="row"><p role="cell">You follow a resident.</p><p role="cell">They’re first in line to become a character.</p></div>
+  </div>
+</section>
+
+<section class="panel">
+  <div class="wrap">
+    <h2>Talk to it without leaving the game</h2>
+    <figure>
+      <div class="panel-shot" tabindex="0" role="group" aria-label="Panel screenshot"><img src="img/panel.webp" width="1746" height="862" alt="The Ghostwriter panel. Two open events sit across the top, a conversation about the city’s next chapter fills the middle, and a list of story files runs down the right side." loading="lazy"></div>
+      <figcaption>The in-game panel, shown with sample data.</figcaption>
+    </figure>
+    <ul class="panel-notes">
+      <li><strong>Ask anything about the city.</strong> Who lives in a district, who owns the mill, what happened while you were laying track.</li>
+      <li><strong>Events wait for your answer.</strong> An open event names a choice and a deadline. Build one way or the other and the story follows.</li>
+      <li><strong>Jump to the place.</strong> Coordinates in the chat are links. Click one and the camera goes there.</li>
+      <li><strong>Let it start things.</strong> Turn on active events and it proposes a new one every so often while you play. This is off until you switch it on, because each one uses your model.</li>
+    </ul>
+  </div>
+</section>
+
+<section class="wrap files">
+  <div>
+    <h2>The story is a folder you own</h2>
+    <p class="intro">Each city gets its own folder of plain Markdown files. Read them in any editor, change what you don’t like, and Ghostwriter carries on from your version.</p>
+    <dl>
+      <div><dt>canon/</dt><dd>Premise, era, tone and founding history</dd></div>
+      <div><dt>characters/</dt><dd>People it invented or you named</dd></div>
+      <div><dt>companies/</dt><dd>Employers, developers, contractors</dd></div>
+      <div><dt>places/</dt><dd>Neighbourhoods and landmarks</dd></div>
+      <div><dt>factions/</dt><dd>Parties, unions, associations</dd></div>
+      <div><dt>events/</dt><dd>What happened, and what’s still undecided</dd></div>
+      <div><dt>sessions/</dt><dd>A log of each time you played</dd></div>
+      <div><dt>stories/</dt><dd>Longer pieces</dd></div>
+      <div><dt>secrets/</dt><dd>What’s really going on, kept out of the panel unless you ask to see it</dd></div>
+    </dl>
+  </div>
+  <article class="sheet" aria-label="Sample character file">
+    <p class="sheet-path">characters/annika-bergstrom.md</p>
+    <h3>Annika Bergström</h3>
+    <p class="sheet-role">Mayor, elected 2024 on the reform ticket. Age 51.</p>
+    <p>Annika ran for mayor on a transparency platform after the <em>Tribune</em> broke the story about the Conrail yard option. She won by 4 points.</p>
+    <p>She is pushing the council to adopt sealed bids for contracts over $250k, and quietly building a relationship with the regional FBI office on procurement fraud.</p>
+    <p class="sheet-foot">Wants: to break Halverson Civil’s hold on transit contracts</p>
+  </article>
+</section>
+
+<section class="wrap models" id="models">
+  <h2>Bring your own model</h2>
+  <p class="intro">Ghostwriter has no server and no account. You connect it to a model you already pay for, or run one yourself.</p>
+  <div class="table-scroll">
+    <table>
+      <thead><tr><th scope="col">Provider</th><th scope="col">What you need</th><th scope="col">What it costs</th></tr></thead>
+      <tbody>
+        <tr><th scope="row">Anthropic API</th><td>An API key</td><td>Pay per use</td></tr>
+        <tr><th scope="row">Claude Code</th><td>Claude Code installed and logged in</td><td>Counts toward your Claude plan</td></tr>
+        <tr><th scope="row">OpenAI</th><td>An API key</td><td>Pay per use</td></tr>
+        <tr><th scope="row">Gemini</th><td>An API key</td><td>Pay per use</td></tr>
+        <tr><th scope="row">Ollama</th><td>A computer that can run the model beside the game</td><td>Free</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <h3>What leaves your computer</h3>
+  <p>With a hosted provider, your messages, the city snapshot and any story files the model opens are sent to that provider under its terms. With Ollama running locally, nothing is sent out. The mod’s own file tools can only reach the current city’s folder; Claude Code uses its own tools and permissions.</p>
+</section>
+
+<section class="wrap setup" id="setup">
+  <h2>Set up</h2>
+  <ol>
+    <li><h3>Subscribe</h3><p>Add <a href="https://mods.paradoxplaza.com/mods/145605/Windows">Ghostwriter on Paradox Mods</a>. Carto, which supplies the map data, installs with it. Turn Ghostwriter on in the mods list and restart the game.</p></li>
+    <li><h3>Connect a model</h3><p>Open Options → Ghostwriter, choose a provider and paste your key. Claude Code needs no key.</p></li>
+    <li><h3>Found the city</h3><p>Load a city, click the Ghostwriter icon at the top left and press Start. Choose a region, a tone and a focus, or keep the defaults.</p></li>
+  </ol>
+  <h3>Better with these, if you have them</h3>
+  <ul class="peers">
+    <li><a href="https://mods.paradoxplaza.com/mods/146816/Windows">Elections</a> Its candidates, parties and results become characters, factions and events.</li>
+    <li><a href="https://mods.paradoxplaza.com/mods/91433/Windows">InfoLoom</a> Adds real trade and employment figures.</li>
+    <li><a href="https://mods.paradoxplaza.com/mods/121812/Windows">Custom Chirps</a> New events also show up in your Chirper feed.</li>
+  </ul>
+</section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <p>Ghostwriter is MIT licensed. The repo includes a <a href="https://github.com/williamlang/city-storytelling-mod/tree/main/spec">full rebuild specification</a> and the <a href="https://github.com/williamlang/city-storytelling-mod/blob/main/docs/snapshot-schema.md">snapshot format</a>. Found a problem? <a href="https://github.com/williamlang/city-storytelling-mod/issues">Open an issue</a>.</p>
+    <p>A fan-made mod, not affiliated with Colossal Order or Paradox Interactive.</p>
+  </div>
+</footer>
+
+<script src="map.js"></script>
+</body>
+</html>
