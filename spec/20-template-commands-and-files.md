@@ -40,7 +40,7 @@ order: <integer, menu position>
 
 - The file name is the command name.
 - `description` and `order` must each be on one line. The mod reads them with a line scanner, not a YAML parser.
-- How a command arrives: the CLI expands `/name` itself, including `$ARGUMENTS`. When the mod starts a run on an API provider, it sends the file's full text (frontmatter included), then `---` and a line naming the latest snapshot, then for quickstart another `---` and the config block. Typed into the panel on an API provider, only `/name` is sent and the model reads the file. `$ARGUMENTS` is never substituted on API providers.
+- How a command arrives is described in [13](13-agent-runtime.md). On every provider `$ARGUMENTS` is replaced by the text after the command name, or by nothing, so a command must read sensibly with it empty.
 - Commands refer to playbook rules as `see CLAUDE.md "<section>"` rather than repeating them.
 
 ## `/new-city`
@@ -84,11 +84,11 @@ integrations:
 
 **Step 2. Read the spatial data.** Before deciding anything: the latest snapshot via `clock.json` (its `map.*` block and `captured_at_ingame`), then `index.md`, `elevation.md`, `water.md` and `roads.md` from `carto/processed/`. Synthesise 4–6 lines internally; don't show them. This is the primary geographic anchor. Missing chunks are fine: proceed with the snapshot.
 
-**Step 2b. Prior cities on the same map.** Look at sibling city folders, compare `map.name` in their latest snapshots, and for matches read `canon/city.md` and `canon/playthrough-premise.md`. Use the names, eras, economic engines, regions and premise shapes found as a list of things **not** to repeat. Hold it silently. No match: no-op.
+**Step 2b. Prior cities on the same map.** Skipped when sibling folders can't be read (API file tools stop at the city folder). Otherwise look at them, compare `map.name` in their latest snapshots, and for matches read `canon/city.md` and `canon/playthrough-premise.md`. Use the names, eras, economic engines, regions and premise shapes found as a list of things **not** to repeat. Hold it silently. No match: no-op.
 
-**Step 3. Read `carto/processed/map.png`** as the visual anchor: landform shape, how roads and districts sit against terrain and water, and anything that contradicts the text labels. Where the picture disagrees with a label, "**trust your eyes over the classifier**". Zoning colours are a hint, names aren't drawn, and the player is never asked for a screenshot. If the image is missing, say so (chat) or note it silently (one-shot) and continue. "**No magic, no fantasy geography** — describe what's actually present."
+**Step 3. Read `carto/processed/map.png`**, only if the file tool can show images (`read_file` returns text, so API models skip it), as the visual anchor: landform shape, how roads and districts sit against terrain and water, and anything that contradicts the text labels. Where the picture disagrees with a label, "**trust your eyes over the classifier**". Zoning colours are a hint, names aren't drawn, and the player is never asked for a screenshot. If the image is missing, say so (chat) or note it silently (one-shot) and continue. "**No magic, no fantasy geography** — describe what's actually present."
 
-**Step 4. Region.** One of `North America | Europe | Asia | Latin America | Africa | Oceania | Middle East`. From config: use verbatim. In chat: the first numbered question, with a recommended default from latitude and theme (62°N boreal lakes reads North America or Europe; a 37°N archipelago reads Europe or North America). Naming is strongest for North America; for other regions keep names plausible and don't fabricate regional detail.
+**Step 4. Region.** One of `North America | Europe | Asia | Latin America | Africa | Oceania | Middle East`. From config: use verbatim. In chat: the first numbered question, with a recommended default from latitude and theme (62°N boreal lakes reads North America or Europe; a 37°N archipelago reads Europe or North America). Names, founding history and setting follow the region; keep them plain where unsure and don't fabricate regional detail.
 
 **Step 5. Name.** A literal config name is used as-is. For `(suggest)` or chat, generate **4 plausible names** grounded in the map, the image and the region: founders' surnames, geographic features, place names used respectfully; no jokes; each implying a different founding story; none echoing step 2b. The map's own name is a hint, not canon. One-shot: pick the best one. Chat: present four numbered options with a phrase of context each, ending "Reply with the number, or propose your own."
 
@@ -117,6 +117,8 @@ integrations:
 
 Note the three renames on the way to `tone.md`: `tone`, `focus` and `real_world_refs`.
 
+Proactivity is how forward the agent is in conversation and starts no timer (the panel's active-events toggle does that). `git_versioning: true` makes `/session-end` commit where there is a shell and a git repository.
+
 *Integrations.* From config: use the line verbatim; blank means none, because the wizard already resolved detection and opt-outs. In chat: opt-**out**. Enable each supported mod found in `mods.loaded[]`, mention it in one line, and let the player drop it. Detection: `elections` when `name` or `id` starts with `Elections`; `infoloom` when it starts with `InfoLoom`; `customchirps` for `Custom Chirps` or `CustomChirps`. Never enable one whose mod isn't loaded.
 
 **Step 9. Write `canon/city.md`**, replacing the stub:
@@ -134,7 +136,7 @@ Then infer the premise silently and write it to `canon/playthrough-premise.md` a
 
 **Step 11. Write `settings.json`** in the shape of `settings.sample.json` with the step 8 values and `bootstrapped: true`. **This is the last write**: it signals completion to the mod.
 
-**Step 12. Hand off.** One-shot: call `wizard_done` once with `{ city_name, region, founded, premise }` if the tool exists; if not, skip it without comment. No long prose. Chat: quote the premise and say it can be revised; tell the player to rename the CS2 save to the city name so exports keep landing in this folder; list what is still TBD; point to `/session-start`. Never run `/session-start` automatically.
+**Step 12. Hand off.** One-shot: call `wizard_done` once with `{ city_name, region, founded, premise }` if the tool exists; if not, skip it without comment. No long prose. Chat: quote the premise and say it can be revised; tell the player to rename the city in-game to the chosen name (the city's name, not the save file) so this folder and later exports follow; list what is still TBD; point to `/session-start`. Never run `/session-start` automatically.
 
 ## `/session-start`
 
@@ -142,20 +144,18 @@ Then infer the premise silently and write it to `canon/playthrough-premise.md` a
 
 **Step 0. Opening batch**, all in one turn: `clock.json`, `canon/INDEX.md`, `canon/city.md`, `canon/era.md`, `canon/tone.md`, `canon/playthrough-premise.md`, `settings.json`, and a listing of `sessions/*.md` (needed for the next number). Then the open-session check:
 
-- `open_session` is a path: read it for `real_date` and `session`, stop, and tell the player: *"Session N from `<real_date>` is still open. Run `/session-end` on it first to record what happened, then re-invoke `/session-start`."*
+- `open_session` is a path: read it. A stub with nothing recorded (`in_world_window: TBD` and no text beyond the in-progress line, as the mod writes it) is claimed: continue, and don't create another in step 2. With real content, stop and tell the player: *"Session N from `<real_date>` is still open. Run `/session-end` on it first to record what happened, then re-invoke `/session-start`."*
 - `null`: continue.
 - Field or file missing: check the highest `SXX` by hand; open if `ended_real_date` is absent or blank.
 
-It adds that the mod may have written this session's stub already, and that such a stub counts as an active session.
+**Step 1. State scan**, internal, as one second batch: the latest snapshot and the most recent session with content (highest `SXX` other than an empty stub; a pointer file is followed). `region:` is a hard constraint on naming; the focus lenses bias what objectives to propose. Check for:
 
-**Step 1. State scan**, internal, as one second batch: the latest snapshot and the most recent session file. `region:` is a hard constraint on naming; the focus lenses bias what objectives to propose. Check for:
-
-- a live election missing from canon (candidates in `characters/`, parties in `factions/`, an open `type: election` event for `politics.schedule.mayor_term_year`); if missing, run the "Election cycle" step of `/events-resolve`;
+- only with `"elections"` in `integrations`, a live election missing from canon (candidates in `characters/`, parties in `factions/`, an open `type: election` event for `politics.schedule.mayor_term_year`); if missing, run the "Election cycle" step of `/events-resolve`;
 - scaffold gaps: no premise, no secrets, major entities without `arc:`, missing frontmatter such as `quick_read:`.
 
 Read individual entity files only when directly relevant.
 
-**Step 2. Create or claim the stub.** Number = highest `SXX` + 1. If the mod already wrote `sessions/SXX-YYYY-MM-DD-open.md` for this session, use it. Otherwise write that file with:
+**Step 2. Create or claim the stub.** A stub claimed in step 0 is used as it is. Otherwise write `sessions/SXX-YYYY-MM-DD-open.md`, number = highest `SXX` + 1, with:
 
 ```yaml
 ---
@@ -164,7 +164,7 @@ real_date: <today's real-world date>
 in_world_window: TBD
 ---
 
-(Session in progress — filled in by /session-end.)
+(Session in progress — populated by /session-end.)
 ```
 
 **Step 3. Report** in 3–5 lines: where the city was left, and any gaps.
@@ -185,15 +185,15 @@ in_world_window: TBD
 
 Writes **one** `events/*.md` with `status: open`. The player answers by what they do in-game and is never asked to pick. The mod also runs this on a timer (see [15](15-active-events.md)).
 
-The body has a line `**Optional focus:** `$ARGUMENTS``. With a focus, the event must engage with it, and the reply first says in one line how it was interpreted. Empty focus: work from canon and city state.
+The body has a line `**Optional focus** (blank means none): $ARGUMENTS`. With a focus, the event must engage with it, and the reply first says in one line how it was interpreted. Empty focus: work from canon and city state.
 
 **Step 1. Cap.** Count `events/*.md` with `status: open`, **excluding `type: election`**. At 3 or more: don't write; name the open events in one sentence, offer to resolve or retire one, or ask what kind they'd want next, and stop.
 
 **Step 2. Survey silently, in two batches.** First `clock.json`, `canon/INDEX.md`, `canon/city.md`, `canon/tone.md`, `canon/playthrough-premise.md`, `settings.json`, `carto/processed/index.md` and the open events. Then the latest snapshot plus the entity and district files the first batch showed to matter. What to take from them:
 
 - `region:` as a hard constraint; the focus lenses (citizens: human-scale neighbourhood goals tied to residents; civic: systems, economy, politics); the premise, which the event must "serve, test, or complicate".
-- From the snapshot: `city.money`, `city.budget.*`; `city.population_hud` and `city.milestone_level` for scale and texture; `moved_away_by_reason`, `city.social`, and pollution, land value and crime by district as pressure; `services.education` (utilization ≥ ~0.95 or a tier with no seats is a ready-made event; never invent enrollment); `district_zones` and `diff.*`.
-- `politics`, when present: a live race biases the proposal towards it, but as a story event that intersects the race, never a duplicate of the election event.
+- From the snapshot: `city.money`, `city.budget` (money per day, not tax rates); `city.population_hud` and `city.milestone_level` for scale and texture; `moved_away_by_reason`, `city.social`, and pollution, land value and crime by district as pressure; `services.education` (utilization ≥ ~0.95 or a tier with no seats is a ready-made event; never invent enrollment); `district_zones` and `diff.*`.
+- `politics`, when present and `"elections"` is in `integrations` (otherwise ignored): a live race biases the proposal towards it, but as a story event that intersects the race, never a duplicate of the election event.
 - `clock.json`'s `in_world_date` as the open date and the base for the deadline.
 - Open events (no overlap), active characters' agendas, live secrets (use them; quoting follows `secrets_visibility`), arcs (no easy wins for `ascends`, tempting bad calls for `falls`), recent events and the last session file.
 
@@ -205,7 +205,7 @@ The body has a line `**Optional focus:** `$ARGUMENTS``. With a focus, the event 
 > - **`id`** — short kebab-case slug, stable for the event's life (used by `/events-resolve` to record which option fired).
 > - **`label`** — one short line describing the move in fiction terms (e.g. "Extend Highway 17 to the North Yards", "Industrial tax break").
 > - **`in_game_action`** — what the player actually does in CS2 (zone X acres of medium density in district Y, build a road from A to B, lower industrial tax by ~2 points, demolish the old mill). Concrete enough that the player can act without asking for clarification.
-> - **`acceptance_criteria`** — what the next snapshot will show if this option fires. Reference a specific field path or a concrete observable change (e.g. "snapshot.city.budget.tax_industrial drops by 2+ from this event's open date", "a new ~1 km road segment appears in `diff.named_buildings.added` near SE-quadrant North Yards", "snapshot.pollution.by_district['Pine Quarter'].noise drops below 200"). Avoid fuzzy outcomes — "the road gets built" isn't a criterion; "a road segment ≥ 800 m long appears in `carto/processed/roads.md` connecting <A> to <B>" is.
+> - **`acceptance_criteria`** — what the next snapshot will show if this option fires. Reference a specific field path or a concrete observable change (e.g. "city.budget.income_by_source.tax_industrial is below 40000 (45000 at open)", "`carto/processed/roads.md` lists a road named North Yards Parkway" (with the naming asked for in `in_game_action`), "snapshot.pollution.by_district['Pine Quarter'].noise drops below 200"). Avoid fuzzy outcomes — "the road gets built" isn't a criterion. Write the value at open time into the criterion. Roads are weak evidence (see CLAUDE.md "Active events"), so prefer zoning, building, budget or pollution signals.
 > - **`pushed_by`** / **`opposed_by`** — character / company / faction slugs. Empty list is fine if nobody on that side surfaced.
 >
 > At least one option must have meaningful opposition (consistent with rule 3's "at least one opposed party"). Options should be genuinely distinct — different in-game moves, different in-fiction winners and losers, not three flavors of the same zoning change. Don't write a "do nothing" option; that's what timeout covers automatically.
@@ -222,9 +222,9 @@ The body has a line `**Optional focus:** `$ARGUMENTS``. With a focus, the event 
 
 **Step 6. Write the file** `events/<YYYY-MM-DD>-<short-slug>.md`, dated with the in-world date. Frontmatter follows the events template exactly, with the `resolved_*` and `consequences` fields empty. The body starts with the summary block quote (the ask, one plain line per option, the deadline), then 3–6 short paragraphs on who is pushing what, why now, and what is at stake.
 
-> **Anchoring an event in space — the pin must be in the BODY.** A clickable map pin renders **only** from a `(x, y)` pair written in the **body prose** (and in chat). A coordinate that lives only in frontmatter — `anchor:`, `in_game_action`, `acceptance_criteria` — does **not** render as a pin; the player can't click it. So every place an event turns on (its primary site, and each option's site where they differ) **must appear as an `(x, y)` in the body** — in the summary blockquote line or in the motivating prose where that spot is described. Putting the coordinate in `in_game_action` too is fine for the resolver, but that's *in addition to* the body pin, never instead of it. **Default to pinning** — most events reference an existing district, road, junction, or building that already carries a coordinate in the chunks, so there is almost always a real pin to drop.
+> **Anchoring an event in space — the pin must be in the BODY.** A clickable map pin renders **only** from a `(x, y)` pair written in the **body prose** (and in chat). A coordinate that lives only in frontmatter — `anchor:`, `in_game_action`, `acceptance_criteria` — does **not** render as a pin; the player can't click it. So every place an event turns on (its primary site, and each option's site where they differ) **must appear as an `(x, y)` in the body** — in the summary blockquote line or in the motivating prose where that spot is described. Putting the coordinate in `in_game_action` too is fine for the resolver, but that's *in addition to* the body pin, never instead of it. **Default to pinning** — most events reference an existing district, road or junction that already carries a coordinate in the chunks, so there is almost always a real pin to drop.
 >
-> The coordinate must be a **verbatim chunk coordinate** — see CLAUDE.md "Locate canon in space." A development on empty land (a new shoreline parcel, an unbuilt corridor) has no coordinate of its own: anchor to the **nearest existing feature it extends from** (the grid edge, the highway, the road junction, a district centroid) and let the prose carry the direction — *never* estimate a point out on the empty parcel or "toward the shore" (the chunks have no land/water test, so an extrapolated point lands offshore as often as not). Describing a site in words with **no** pin is the rare last resort — only when nothing in the chunks is genuinely near — not the easy default.
+> The coordinate must be a **chunk coordinate, copied** (a district centroid rounded to whole numbers) — see CLAUDE.md "Locate canon in space." A development on empty land (a new shoreline parcel, an unbuilt corridor) has no coordinate of its own: anchor to the **nearest existing feature it extends from** (the grid edge, the highway, the road junction, a district centroid) and let the prose carry the direction — *never* estimate a point out on the empty parcel or "toward the shore" (the chunks have no land/water test, so an extrapolated point lands offshore as often as not). Describing a site in words with **no** pin is the rare last resort — only when nothing in the chunks is genuinely near — not the easy default.
 
 **Step 6b. Chirp** (only with `customchirps`): one chirp for the event in `chirp-requests.json`, ~200 characters, in the voice of whoever drives the moment, with a fitting `department` and `event` set to the slug. Not one per option. Don't mention it to the player.
 
@@ -257,16 +257,16 @@ Run by the player, as the first step of `/session-end`, and by the mod after an 
 
 *Match.* An option's `acceptance_criteria` is satisfied by the current snapshot, or by comparison with the snapshot closest to the event's date. Be strict:
 
-> - A criterion saying "tax_industrial drops by 2+" requires actually seeing the drop in `snapshot.city.budget.tax_industrial`. Compare against either the snapshot closest to the event's `date:` or, if that's not available, against a reasonable read of the value at open time stated in the body.
-> - A criterion saying "a new road segment ≥ X km appears in carto/processed/roads.md near <area>" requires the road to actually be there in `carto/processed/roads.md` now (or in `diff.named_buildings.added` if it's also a CustomName), in the area the criterion specifies. "A road got built somewhere" is not a match.
+> - A criterion on money (say `city.budget.income_by_source.tax_industrial` below a figure) is checked against the latest snapshot and the open-time value written into the criterion. If no open value was recorded and no snapshot from then survives, leave it `open`.
+> - A criterion saying "a new road segment ≥ X km appears in carto/processed/roads.md near <area>" requires the road to actually be there in `carto/processed/roads.md` now, in the area the criterion specifies (that file changes only when the map refreshes). "A road got built somewhere" is not a match.
 > - A criterion saying "a new building tagged 'Convention Center' appears" requires that building to actually appear in `diff.named_buildings.added` or in the current `carto/processed/districts/<slug>.md`.
-> - **Election events resolve the moment the race concludes** — `politics.result.winner_name` is populated (or `diff.politics.election_concluded` fired, or the `in_world_deadline` election date has passed). Close it then regardless: match `resolved_via` to the option backing the **actual winner**; if the player backed a different candidate, it *still* closes — recorded as their bet failing, not left hanging. `politics.result` is machine-truth, so this is a clean match, not a judgment call.
+> - **Election events resolve the moment the race concludes** — `politics.result.winner_name` is populated (or `diff.politics.election_concluded` fired, or the `in_world_deadline` election date has passed — a `YYYY-MM` date has passed only once that month is over). Close it then regardless: match `resolved_via` to the option backing the **actual winner**; if the player backed a different candidate, it *still* closes — recorded as their bet failing, not left hanging. `politics.result` is machine-truth, so this is a clean match, not a judgment call.
 >
 > If a (non-election) criterion is borderline — the player did something in the general direction but the snapshot doesn't fully show it — leave the event `open`. False positives are worse than false negatives; an event closing early on a misread denies the player the second swing.
 
 On a match set `status: resolved-by-player`, `resolved_on:` (today, in-world), `resolved_via:` (the option's `id`), `consequences:` (2–4 bullets: who won, who lost, what changes).
 
-*Timeout.* No match and `in_world_deadline` is past: `status: resolved-by-timeout`, `resolved_on:`, `resolved_via: timeout`, and 2–4 `consequences:` of nothing having happened. "ignoring an event has weight; don't let it be neutral." Lean them against whoever inaction hurt, usually `pushed_by`.
+*Timeout.* No match and `in_world_deadline` is past (a `YYYY-MM` deadline only once that month is over): `status: resolved-by-timeout`, `resolved_on:`, `resolved_via: timeout`, and 2–4 `consequences:` of nothing having happened. "ignoring an event has weight; don't let it be neutral." Lean them against whoever inaction hurt, usually `pushed_by`.
 
 *Still open.* Leave the file alone.
 
@@ -294,24 +294,25 @@ The panel also queues a Carto refresh when this is submitted.
 - **0b. Find the open session** from `clock.json`'s `open_session`. `null` (or no session files): say there is nothing to close and stop. Field missing: check the highest `SXX` by hand.
 - **1. Ask** what happened beyond what 0a covered: things built that matched no event, milestones, planned canon that became real or was abandoned, anything visually distinct. A one-line "anything else?" if 0a covered everything.
 - **2. Propose the in-world window** (default 2–6 months) and confirm it.
-- **3. Record** in the open file: keep `session:` and `real_date:`; set `in_world_window:` (`2026-03 → 2026-06`); add `ended_real_date: <today>`, which closes the session. Fill `## What I built in-game`, `## Story consequences`, `## Open threads`.
+- **3. Record** in the open file: keep `session:` and `real_date:`; set `in_world_window:` (`2026-03 → 2026-06`) and `milestone_level:` (the latest snapshot's `city.milestone_level`); add `ended_real_date: <today>`, which closes the session. Fill `## What I built in-game`, `## Story consequences`, `## Open threads`.
 - **4. Propagate:**
   - Advance `places/` status and `built:`; update characters and companies.
   - Add `events/` entries with `status: historical` for things with no open event: no options, no deadline. Don't record again what 0a wrote. With `customchirps`, chirp the one or two a real feed would carry.
   - Advance `secrets/` status where pressure was applied (hidden → suspected → partially-revealed → revealed); a reveal gets an event.
   - With `elections`, fold the political shift into the session log. 0a already wrote the events.
-  - **Level-up:** compare `city.milestone_level` in the latest and the previous snapshot (the one place listing `snapshots/` is needed). If it rose, always add a line to the session log. With `levelup_storylines: true`, also write a `historical` event and a short `stories/` piece about who pushed for what spending, who lost and the fallout, grounded in active characters. With `false`, stop at the log line.
+  - **Level-up:** compare the latest snapshot's `city.milestone_level` with `milestone_level:` in the previous closed session file; only if that is missing, list `snapshots/` and use the oldest (`diff` covers only minutes). If it rose, always add a line to the session log. With `levelup_storylines: true`, also write a `historical` event and a short `stories/` piece about who pushed for what spending, who lost and the fallout, grounded in active characters. With `false`, stop at the log line.
   - Optionally draft short pieces for the most consequential moments.
-- **4b. Name new civic buildings** with `has_custom_name: false` through `naming-requests.json`, confirm in `naming-results.json`, and write matching canon where a name plants or pays off something. Narrate the result, never the mechanism.
-- **5. Rename the file** from `SXX-YYYY-MM-DD-open.md` to `SXX-YYYY-MM-DD-<title>.md` with a short kebab-case title. Cosmetic: `ended_real_date` is what closes it.
-- **6. Summarise**: files added or modified, events written, time advanced, and how many secrets changed status. Quoting hidden content follows `secrets_visibility`.
-- **7. Ask** whether to set up the next session with `/story-driven` or stop.
+- **4b. Name new civic buildings** with `has_custom_name: false` through `naming-requests.json`, confirm in `naming-results.json`, and write matching canon where a name plants or pays off something, anchored to a district centroid or road (buildings have no coordinates). Narrate the result, never the mechanism.
+- **5. Rename the file** from `SXX-YYYY-MM-DD-open.md` to `SXX-YYYY-MM-DD-<title>.md` with a short kebab-case title. Cosmetic: `ended_real_date` is what closes it. With no rename tool, write the new file and turn the old one into a pointer that stays closed: frontmatter `ended_real_date:` plus `Moved to sessions/…`.
+- **6. Commit** the story files and `settings.json`, only with `git_versioning: true`, a shell and a git repository; otherwise skip silently.
+- **7. Summarise** as story, with no file names: what joined the city's record, time advanced, how many secrets changed status. Quoting hidden content follows `secrets_visibility`.
+- **8. Ask** whether to set up the next session with `/story-driven` or stop.
 
 ## `/session-archive`
 
 `description: Compress old session files into monthly summaries to bound canon growth`, `order: 50`
 
-1. **Survey silently:** the current in-world date (latest snapshot or most recent session), the files in `sessions/`, the existing files in `sessions/archive/`.
+1. **Survey silently:** the current in-world date (`clock.json`'s `in_world_date`, falling back to the latest snapshot's `captured_at_ingame`), the files in `sessions/` (skipping open sessions and pointer files), the existing files in `sessions/archive/`.
 2. **Select** sessions whose in-world date is more than **2 in-world months** back, grouped by the in-world month they covered. If none qualify, report "Nothing to archive — recent sessions still load-bearing" and stop.
 3. **Write** `sessions/archive/YYYY-MM.md` per month:
 
@@ -344,7 +345,7 @@ One-paragraph overview of what this month was *about* in-world.
 - [Reference threads that resolved this month — referenced for posterity, no longer load-bearing.]
 ```
 
-4. **Delete** the original files for those months; the archive is now the record.
+4. **Delete** the original files for those months; the archive is now the record. With no delete tool, replace each with a closed pointer: frontmatter `ended_real_date:` (its value) plus `Archived in sessions/archive/YYYY-MM.md`.
 5. **Report** which months were compressed and which sessions went into each.
 
 Compress nothing else. Entity folders, `events/`, `stories/` and `secrets/` are never touched.
@@ -447,8 +448,8 @@ The story is set in the present day. The in-world calendar runs roughly parallel
 
 - Phones, EVs, remote work, e-commerce, ride-share, climate anxiety, post-pandemic civic budgets — all in play.
 - No speculative tech. No autonomous vehicle utopias. Self-driving exists at the level it does in 2026.
-- Federal and state context exists in the background but is rarely a direct character — this is a local story.
-- Money is in current US/Canadian dollars depending on which side of the border the city sits.
+- National and regional context exists in the background but is rarely a direct character — this is a local story.
+- Money, government and institutions follow the city's `region:` (`canon/city.md`).
 
 ## Time passes
 
@@ -509,7 +510,7 @@ The panel shows every unindented frontmatter line containing a `:` as a field, c
 A registry of how peer mods change what the ghostwriter may assume. The playbook's grounding rules are calibrated on the unmodified game; this file corrects them.
 
 - **Rule:** every entry whose id is in the snapshot's `mods.loaded[]` is "a hard grounding input — on equal footing with the snapshot fields themselves."
-- **Use:** read `mods.loaded[]`, find matching entries, apply each "Effect on the story". Entries tied to an integration apply **only when that integration is enabled**. Entries without a toggle always apply when loaded.
+- **Use:** read `mods.loaded[]`, find matching entries, apply each "Effect on the story". Entries tied to an integration (all three shipped ones) apply **only when that integration is enabled**. Entries without a toggle always apply when loaded.
 - **Unknown mod:** don't guess. At most once per playthrough, offer: *"I see `<name>` is loaded but I don't have a note on how it changes the city — tell me what it does and I'll factor it in (and I'll add it to `mod-effects.md` so it sticks)."* Then write the entry.
 - **Maintenance:** the mod updates this file only while it is unedited, so per-city edits persist. Entries are prose; a mod that only tunes values still gets one.
 
@@ -614,10 +615,10 @@ Changing a name or format on the left breaks the code on the right.
 | `settings.json` → `secrets_visibility` (exactly `shown`) | `PromptUISystem.ScanCanonTree` | `secrets/` never appears in the canon browser. |
 | `settings.json` → the other preference keys, `integrations[]` ids | `PromptUISystem` settings editor, `StorySettingsModal.tsx`, `QuickstartWizard.tsx` | The editor shows defaults and writes keys the prompts don't read. |
 | Folder names `canon`, `characters`, `companies`, `places`, `factions`, `events`, `sessions`, `stories`, `secrets` | `PromptUISystem` (browser, watcher), `ClaudeCliRunner` (files-written count) | The files exist but the panel doesn't show or refresh them. |
-| `events/*.md` → `status: open`, unindented, unquoted, in the first 4,096 characters | `ActiveEventsSystem`, `PromptUISystem.ScanOpenEvents` | The event isn't in the inbox, doesn't count towards the cap, and never triggers resolution. |
-| `events/*.md` → `title:`, `date:`, `in_world_deadline:` | `PromptUISystem.ScanOpenEvents`, `OpenEventsInbox.tsx` | Title falls back to the file name. Deadlines sort as text, so they must be `YYYY-MM-DD` or `YYYY-MM`. Text after a `#` is cut, so a title can't contain one. |
+| `events/*.md` → `status: open` in the frontmatter | `Storyteller/OpenEvents.cs`, for the panel inbox and the autonomous loop | The event isn't in the inbox, doesn't count towards the cap, and never triggers resolution. |
+| `events/*.md` → `title:`, `date:`, `in_world_deadline:` | `PromptUISystem.ScanOpenEvents`, `OpenEventsInbox.tsx` | Title falls back to the file name. Deadlines sort as text, so they must be `YYYY-MM-DD` or `YYYY-MM`. A `#` with space on both sides starts a comment. |
 | `sessions/S<number>-….md` | `SessionStub.cs`, `CityPointers.cs` | Numbering restarts and `open_session` can't be resolved. |
-| `ended_real_date:` | `TextUtils.FrontmatterHasEndedRealDate` | Any non-empty value closes the session, including a trailing `# comment`. Leave the field out until closing. |
+| `ended_real_date:` | `TextUtils.FrontmatterHasEndedRealDate` | Any non-empty value closes the session. Leave the field out until closing. Pointer files left by `/session-end` and `/session-archive` need it, or they read as open. |
 | `(x, y)` in body text, whole numbers up to 5 digits, optional thousands commas | `mapRefs.tsx` | Not clickable. Coordinates in frontmatter never are. |
 | Markdown used in canon files: headings, bold, italic, code, links, flat lists, simple block quotes, rules, fences | `MarkdownLite.tsx` | Tables, nested lists and images show as raw text. |
 | `naming-requests.json`, `chirp-requests.json` and their keys | `Systems/Requests/*.cs` | Requests are never picked up. A file that isn't valid JSON is renamed to `*.invalid.json`. |
@@ -632,20 +633,11 @@ Changing a name or format on the left breaks the code on the right.
 6. `/events-resolve` with an event whose deadline is a day before `clock.json`'s date closes it as `resolved-by-timeout` with 2–4 consequences.
 7. `/session-end` leaves `clock.json`'s `open_session` at `null` on the next heartbeat.
 8. The command menu lists the commands in the order 10, 20, 30, 35, 40, 50, and drops `/new-city` after founding.
+9. `/session-start` right after the mod wrote an empty stub claims it; with a session holding notes it stops and points to `/session-end`.
+10. `/session-start` with `politics` populated and `"elections"` not listed seeds nothing from it.
+11. `/session-end` without rename or delete tools leaves no file that reads as an open session.
+12. A milestone reached early in a session is noticed at `/session-end`.
 
 ## Known issues
 
-- **Auto-started sessions block `/session-start`.** Step 0 stops whenever `open_session` is a path, but with `AutoSessionStartOnSaveLoad` on, the mod has just written that stub. The text both calls this normal and tells the player to run `/session-end`. Step 2 ("use that file") is never reached. A rewrite should claim a stub that has no recorded content.
-- **`/session-start` skips the integration gate.** Its live-election check looks only at whether `politics` is non-null, not at `integrations[]`. `/story-driven` has the same gap in its survey.
-- **`/session-end` breaks the voice rule.** Step 6 asks for "files added/modified", which "Speaking voice" forbids.
-- **No commit step.** The playbook says `/session-end` commits. The command doesn't mention it, and `git_versioning` has no effect.
-- **Rename and delete on API providers.** `/session-end` step 5 and `/session-archive` step 4 need operations the API tools lack. The session still closes properly. The archive step leaves the originals in place.
-- **Step 2b of `/new-city` on API providers.** Sibling folders are outside the tool sandbox, so prior cities are never seen.
-- **`$ARGUMENTS` on API providers** reaches the model as literal text.
-- **"Rename the CS2 save."** Folders are named after the in-game *city name*, not the save file. Renaming the save alone changes nothing; the city must be renamed in-game. The wizard's result card repeats the mistake.
-- **Level-up check can miss.** The "previous snapshot" is normally one export (about five minutes) old, so a milestone reached earlier in the session isn't seen. `diff.*` has the same limit, and snapshots are deleted after 7 days.
-- **Tax criteria can't match.** Both `/story-driven` and `/events-resolve` use `city.budget.tax_industrial`, which the snapshot doesn't have. See [19](19-template-playbook.md).
-- **Election deadlines are months.** `politics.schedule.election` is `YYYY-MM`, compared against full dates. Treat the deadline as passed only once the month is over.
-- **`/session-archive` uses the snapshot date**, although `clock.json` is the authority everywhere else.
-- **Stub wording differs**: the mod writes "populated by /session-end", the command "filled in by /session-end". Nothing depends on it.
-- **`mod-effects.md` names only Elections as integration-gated** in its instructions, although all three entries are. It also points to `docs/snapshot-schema.md`, which isn't in the city folder.
+None recorded.

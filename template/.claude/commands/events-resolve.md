@@ -33,10 +33,10 @@ The election event created here is then resolved by the very next steps — I do
 **4. For each open event, decide one of (this whole step is internal — the criteria-matching never reaches the player; only its narrative outcome does, in step 7):**
 
 **a) Match.** One of the event's options' `acceptance_criteria` is satisfied by current snapshot state (or by the diff between this snapshot and the one when the event opened). Be honest about what counts:
-- A criterion saying "tax_industrial drops by 2+" requires actually seeing the drop in `snapshot.city.budget.tax_industrial`. Compare against either the snapshot closest to the event's `date:` or, if that's not available, against a reasonable read of the value at open time stated in the body.
-- A criterion saying "a new road segment ≥ X km appears in carto/processed/roads.md near <area>" requires the road to actually be there in `carto/processed/roads.md` now (or in `diff.named_buildings.added` if it's also a CustomName), in the area the criterion specifies. "A road got built somewhere" is not a match.
+- A criterion on money (say `city.budget.income_by_source.tax_industrial` below a figure) is checked against the latest snapshot and the open-time value written into the criterion. If no open value was recorded and no snapshot from then survives, leave it `open`.
+- A criterion saying "a new road segment ≥ X km appears in carto/processed/roads.md near <area>" requires the road to actually be there in `carto/processed/roads.md` now, in the area the criterion specifies (that file changes only when the map refreshes). "A road got built somewhere" is not a match.
 - A criterion saying "a new building tagged 'Convention Center' appears" requires that building to actually appear in `diff.named_buildings.added` or in the current `carto/processed/districts/<slug>.md`.
-- **Election events resolve the moment the race concludes** — `politics.result.winner_name` is populated (or `diff.politics.election_concluded` fired, or the `in_world_deadline` election date has passed). Close it then regardless: match `resolved_via` to the option backing the **actual winner**; if the player backed a different candidate, it *still* closes — recorded as their bet failing, not left hanging. `politics.result` is machine-truth, so this is a clean match, not a judgment call.
+- **Election events resolve the moment the race concludes** — `politics.result.winner_name` is populated (or `diff.politics.election_concluded` fired, or the `in_world_deadline` election date has passed — a `YYYY-MM` date has passed only once that month is over). Close it then regardless: match `resolved_via` to the option backing the **actual winner**; if the player backed a different candidate, it *still* closes — recorded as their bet failing, not left hanging. `politics.result` is machine-truth, so this is a clean match, not a judgment call.
 
 If a (non-election) criterion is borderline — the player did something in the general direction but the snapshot doesn't fully show it — leave the event `open`. False positives are worse than false negatives; an event closing early on a misread denies the player the second swing.
 
@@ -48,7 +48,7 @@ When you do call a match: update the event's frontmatter:
 
 Then write the consequence canon (step 5 below).
 
-**b) Timeout.** The event is `open`, no option matched, and `in_world_deadline` is past the current in-world date (from `clock.json`). The window closed. Update frontmatter:
+**b) Timeout.** The event is `open`, no option matched, and `in_world_deadline` is past the current in-world date (from `clock.json`; a `YYYY-MM` deadline only once that month is over). The window closed. Update frontmatter:
 - `status: resolved-by-timeout`
 - `resolved_on:` = the current in-world date (from `clock.json`)
 - `resolved_via: timeout`

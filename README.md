@@ -23,8 +23,8 @@ The mod has three halves running together: a C# **sensor** that exports rich ECS
                   │   canon browser, file modals           │
                   └────────────────────────────────────────┘
                   ↑
-       [StorytellerDispatcher in C# — Anthropic API
-        or `claude -p` CLI, configurable per provider]
+       [StorytellerDispatcher in C# — Anthropic, OpenAI,
+        Gemini or Ollama API, or the `claude -p` CLI]
 ```
 
 Each new city's folder is scaffolded from the embedded `template/` tree on first export. **Subsequent exports re-sync**: files the mod wrote that the player hasn't touched migrate forward automatically when the template evolves; files the player has edited are left alone (see `TemplateScaffolder` for the per-file decision tree).
@@ -43,7 +43,7 @@ Each new city's folder is scaffolded from the embedded `template/` tree on first
 | **Gemini** | Pay-per-use, Google pricing | Paste a Gemini key |
 | **Ollama** (local) | Free, runs on your machine | Install [Ollama](https://ollama.com), pull a model (e.g. `ollama pull llama3.3`), point Options at `http://localhost:11434` |
 
-Default in Options is **Anthropic API with Claude Opus** — the most expressive model, but also the priciest. If you want lower bills, switch the Model field to `claude-sonnet-4-6` (about 1/5 the cost, still excellent for narrative).
+Default in Options is **Anthropic API with Claude Opus** — the most expressive model, but also the priciest. If you want lower bills, switch the Model field to `claude-sonnet-5-6` (cheaper, still good for narrative).
 
 **Install:**
 1. Subscribe to Ghostwriter in Paradox Mods. Carto (a peer dependency for spatial map data) auto-installs alongside.
@@ -53,8 +53,9 @@ Default in Options is **Anthropic API with Claude Opus** — the most expressive
 **First run:** start a new city and play for a minute. The mod auto-exports a snapshot of the city's state every 5 minutes (configurable in Options) — and on first save load, it also captures the map's spatial geometry via Carto. When you're ready to meet your ghostwriter:
 
 1. Click the **Ghostwriter toolbar icon** (top-left of the in-game UI).
-2. Pick the **/new-city** slash command from the dropdown. The agent reads what's been exported so far, asks you a short question about the kind of story you want to tell, and writes the city's founding canon — premise, era, named characters who could plausibly drive its decisions.
-3. After that, just chat. Ask "who lives in The North Yards?" or "what just happened in Pine Quarter?" — the agent will read its own canon and answer. Use **/session-start** before a play session and **/session-end** after to keep a real-world playthrough log.
+2. Found the city. On a new city the panel offers a short form (region, name, tone and so on; everything has a default), and one run writes the founding history, premise and era. You can also type **/new-city** and answer the questions in chat.
+3. Rename the city in-game to the name the story chose, so its folder follows.
+4. After that, just chat. Ask "who lives in The North Yards?" or "what just happened in Pine Quarter?" — the agent will read its own canon and answer. Use **/session-start** before a play session and **/session-end** after to keep a real-world playthrough log.
 
 **Where the stories live:**
 
@@ -67,17 +68,17 @@ Default in Options is **Anthropic API with Claude Opus** — the most expressive
 There's an **Open story folder** button in Options if you'd rather not paste paths. Stories are plain Markdown — you can read, edit, or back them up freely.
 
 **Cost-aware tips:**
-- **Disable auto-export** (Options → Interval (minutes) → 0) if you only want the ghostwriter running when you click a slash command. Snapshots themselves don't cost anything; LLM calls do.
+- **Disable auto-export** (Options → Interval (minutes) → 0) if you don't want periodic snapshots. Snapshots themselves don't cost anything; LLM calls do. The panel's active-events toggle (off by default) is what makes the ghostwriter run on its own.
 - Smaller / cheaper models work for everything except the most narrative-dense commands. Sonnet is a reasonable middle ground.
 - The Anthropic API console shows a usage breakdown per key, so you can watch costs in real time.
 
 **Troubleshooting:** if the chat panel shows a red error, read it — provider errors (bad key, network down, model missing, Claude CLI not on PATH) all surface there with actionable text. If the panel is blank when it shouldn't be, check the log at `%LOCALAPPDATA%\..\LocalLow\Colossal Order\Cities Skylines II\Logs\CityStoryMod.log` — every export, Carto trigger, and storyteller run leaves a line there.
 
-> **A note on what the model sees.** The ghostwriter reads your city's snapshot JSON (population, zones, building names, pollution, etc.) and any canon files inside your city's folder. It does NOT read other saves, other mods' data, or anything outside that folder. If you're using a hosted provider (Anthropic / OpenAI / Gemini), that data is sent to their servers per their terms of service. Ollama runs entirely on your machine — pick it if you want full local-only.
+> **A note on what the model sees.** The ghostwriter reads your city's snapshot JSON (population, zones, building names, pollution, etc.) and any canon files inside your city's folder. With the Elections or InfoLoom mods, the snapshot also carries their data. With an API provider the model's file tools are confined to that city's folder; the Claude Code CLI can read further (`/new-city` looks at your other cities on the same map). If you're using a hosted provider (Anthropic / OpenAI / Gemini), that data is sent to their servers per their terms of service. Ollama runs entirely on your machine — pick it if you want full local-only.
 
 ## Stack
 
-- **C#** for the mod itself — Unity 2022.3.7f1 with Mono, CS2 toolchain. ECS via Unity DOTS (Entities, Burst, Collections, Mathematics).
+- **C#** for the mod itself — Unity 2022.3.62f2 with Mono, CS2 toolchain. ECS via Unity DOTS (Entities, Burst, Collections, Mathematics).
 - **React 18 + TypeScript** for the in-game UI panel — Coherent UI runtime, webpack production builds, Vite dev server for out-of-CS2 iteration.
 - **.NET 8 or 9 SDK.** Trust whatever the CS2 Modding Toolchain installer accepts.
 - **LLM providers** (configurable in Options): direct Anthropic API, OpenAI, Gemini, Ollama, or shelling out to a local `claude -p` (Claude Code CLI, uses your Max subscription).
@@ -106,7 +107,7 @@ No hot-reload while CS2 is running. The C# dev loop is **edit → quit CS2 → `
 
 In CS2, with the mod enabled:
 
-- **Toolbar icon (top-left)** — opens the in-game ghostwriter panel: chat with the model, pick a slash command from a dropdown, browse the city's canon in a sidebar, click any canon entry to open it in a draggable modal with rendered markdown. Coordinates the story mentions (in chat or in a canon file) render as clickable pins that fly the in-game camera to that spot. This is the primary surface.
+- **Toolbar icon (top-left)** — opens the in-game ghostwriter panel: chat with the model (a clear-chat control also starts the conversation over), pick a slash command from a dropdown, browse the city's canon in a sidebar, click any canon entry to open it in a draggable modal with rendered markdown. Coordinates the story mentions (in chat or in a canon file) render as clickable pins that fly the in-game camera to that spot. This is the primary surface.
 - **Ctrl+Shift+E** — trigger a snapshot export immediately.
 - **Auto-export** — fires every N minutes (configurable; default 5, set to 0 to disable).
 - **Auto-refresh spatial map** — opt-in; regenerates the rendered city map (terrain, water, roads, zoning, civic services) on its own slow interval so the agent's visual stays current as you build and terraform. Off by default — a full Carto refresh is heavier than a snapshot.
@@ -128,12 +129,12 @@ Logs at:
 
 ## Snapshot schema
 
-[`docs/snapshot-schema.md`](docs/snapshot-schema.md) is the current contract — **v0.10**. The narrative-leverage-ranked wishlist for what to add next lives on the [snapshot fields wishlist issue](https://github.com/williamlang/city-storytelling-mod/issues/18).
+[`docs/snapshot-schema.md`](docs/snapshot-schema.md) is the current contract — **v0.13**. The narrative-leverage-ranked wishlist for what to add next lives on the [snapshot fields wishlist issue](https://github.com/williamlang/city-storytelling-mod/issues/18).
 
 Currently populated:
 - Metadata header — schema version, snapshot id, session id, wall-clock + in-game timestamps
 - `map.*` — name, theme, latitude / longitude, temperature range, cloudiness, precipitation, water availability (from `Game.UI.MapMetadataSystem`)
-- `city.*` — population, money, happiness, health, tourists, attractiveness, danger, milestone, XP, zone counts, **`city.churn`** (births / deaths / move-ins / move-aways per day, including a `moved_away_by_reason` breakdown), **`city.social`** (homeless / unemployed / crime counts), **`city.budget`** (income + residential tax)
+- `city.*` — population, money, happiness, health, tourists, attractiveness, danger, milestone, XP, zone counts, **`city.churn`** (births / deaths / move-ins / move-aways per day, including a `moved_away_by_reason` breakdown), **`city.social`** (homeless / unemployed / crime counts), **`city.budget`** (daily income and expenses, broken down by source)
 - **`pollution`** — air / ground / noise sampled at every building position, binned by `CurrentDistrict`; emits city-wide + per-district averages with sample counts
 - **`land_value`** — same per-building → bin-by-district sampling pattern, reading `LandValueSystem`'s cell grid
 - **`crime`** — per-district count of active resident criminals (citizens carrying `Game.Citizens.Criminal`, binned by their home district); the city-wide reported-crime `crime_count` / `crime_rate` totals live under `city.social`. (Replaced the v0.6 per-building `CrimeProducer.m_Crime` accumulator, which saturated everywhere and gave no spatial signal.)
@@ -142,10 +143,12 @@ Currently populated:
 - **`citizens_sample`** — up to 30 sampled residents per export; always includes every `Followed` citizen, fills the rest with a timestamp-seeded random sample. Per-entry: name, age band, education, gender, happiness, home district, workplace, school, followed/is_criminal flags
 - `outside_connections`, `water_sources` — `CustomName` entities Carto doesn't surface
 - `district_zones` — per-district building-type counts (backs the subdivision-growth signal)
-- `demographics` — citizen flag counts, average wellbeing / health, employed count
+- `demographics` — city-wide citizen flag counts, average wellbeing / health, employed count
+- `mods.loaded` — the enabled code mods
+- `politics` (Elections mod), `trade` and `labor` (InfoLoom) — `null` or empty without those mods
 - `diff.*` — full change-since-last-snapshot block: zone deltas, district zone deltas, **`building_churn`** (per-district demolition + construction counts), named-building churn, outside-connection / water-source diffs, in-game days elapsed
 
-Still null / empty (next-up targets): per-citizen wealth tier, `trade.imports/exports`, `services.coverage_gaps`. Spatial geometry (district polygons, building positions, roads, terrain, water bodies) lives in `carto/processed/*.md` chunks alongside the JSON — plus a rendered `carto/processed/map.png` (terrain shaded by elevation, depth-shaded water, the road network, color-coded zoning, and civic-service markers) that a vision-capable agent reads as an actual image, not text.
+Not yet exported (next-up targets): per-citizen wealth tier, a company roster, service coverage gaps. Spatial geometry (district polygons, building positions, roads, terrain, water bodies) lives in `carto/processed/*.md` chunks alongside the JSON — plus a rendered `carto/processed/map.png` (terrain shaded by elevation, depth-shaded water, the road network, color-coded zoning, and civic-service markers) that a vision-capable agent reads as an actual image, not text.
 
 ## Project layout
 
@@ -160,11 +163,13 @@ Still null / empty (next-up targets): per-citizen wealth tier, `trade.imports/ex
 | `Systems/PromptUISystem.cs` | C#↔React bridge — registers ValueBindings (messages, commands, canon tree) and TriggerBindings (submit prompt, cancel run). |
 | `TemplateScaffolder.cs` | Per-file sync between embedded `template/` and each city dir, manifest-driven. |
 | `TextUtils.cs`, `PathUtils.cs` | Pure C# helpers (frontmatter parser, PATH lookup) — linked into the test project. |
-| `Storyteller/` | In-mod LLM agent — `Conversation` base, per-provider impls (Anthropic, OpenAI, Gemini, Ollama, Claude Code CLI), `AgentLoop`, `ToolExecutor`. |
+| `Storyteller/` | In-mod LLM agent (`Conversation` base, Anthropic / OpenAI / Gemini / Ollama impls, `AgentLoop`, `ToolExecutor`, the Claude Code CLI runner), Carto export and processing, peer-mod bridges. |
 | `template/` | Storytelling workspace template — CLAUDE.md, slash commands, canon stubs, settings.sample.json. Embedded into the DLL and synced into each city. |
 | `UI/` | React/TS in-game panel. `src/mods/storyteller/` per-component. `dev/` is the Vite out-of-CS2 harness. |
 | `tests/CityStoryMod.Tests/` | xUnit + FluentAssertions, pure-C# tests against linked source files. |
 | `docs/snapshot-schema.md` | Snapshot JSON contract. |
+| `spec/` | Rebuild specification of the whole mod. A code change updates its spec file in the same commit. |
+| `site/`, `tools/` | Project website (deployed to GitHub Pages) and developer scripts. |
 | `Properties/PublishConfiguration.xml` | Manifest CS2 reads to recognize the mod. |
 
 ## Status
@@ -186,8 +191,8 @@ The mod has two halves — C# (running inside CS2) and React/TypeScript (the in-
 Prereqs: the CS2 Modding Toolchain (Windows-only, install from inside CS2 → Options → Modding) plus a recent .NET SDK and Node.js 18+.
 
 ```sh
-# C# side: auto-deploys to the Mods folder on build
-dotnet build
+# C# side: auto-deploys to the Mods folder on build (from the repo root)
+dotnet build CityStoryMod.csproj
 
 # React side: install once, then watch or one-shot build
 cd UI
@@ -231,7 +236,7 @@ New React components go next to a `Foo.test.tsx`. Vitest auto-discovers via the 
 - **C# edit:** quit CS2 → `dotnet build` → relaunch → load save. UI bundle auto-restored as part of the build.
 - **React edit, layout/logic only:** `npm run dev:web` running in the background; edit and the browser hot-reloads.
 - **React edit, ready to verify in CS2:** quit CS2 → `dotnet build` (or `npm run build` in `UI/`) → relaunch.
-- **Tests:** `dotnet test` and `npm test` whenever; neither needs CS2.
+- **Tests:** `dotnet test` in `tests/CityStoryMod.Tests/` and `npm test` in `UI/` whenever; neither needs CS2.
 
 ## Acknowledgements
 

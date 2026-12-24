@@ -14,13 +14,13 @@ Depends on: [05](05-city-folder.md) (how template files are copied and kept in s
 The same text serves both, and they differ in what the model can do:
 
 - The API tools are `read_file`, `write_file`, `edit_file`, `append_file`, `list_dir`, `glob` and `wizard_done`, all confined to the city folder. There is no shell, no rename, no delete and no way to view an image. The CLI has its own tools (`Read`, `Write`, `Edit`, `Glob`, `Grep`, `Bash`) and no `wizard_done`.
-- Typing `/name` in the panel sends that text as a plain prompt. Claude Code expands it. An API model does not get the command file, so it has to know from the "Slash commands" section that commands live at `.claude/commands/<name>.md`, and read the file itself. Commands the mod starts on its own, and the quickstart founding, have the command file inlined into the prompt.
+- How a command reaches a model is described in [13](13-agent-runtime.md); Claude Code expands `/name` itself. The "Slash commands" section also gives the path `.claude/commands/<name>.md`, so a model can open a command file when the player asks for its flow in plain words.
 
 ## Requirements on the text as a whole
 
 - **First person, as the ghostwriter.** Rules read "I never…", not "the agent should…". The model adopts the voice it is instructed in.
 - **Hard rules are labelled.** Four rules carry a bold `**Hard rule: …**` lead: never name files or tool actions, tell story and never status, never call `AskUserQuestion`, never parse files with external tools. Keep the label.
-- **Size is a cost.** The file is about 94 KB and is billed on every run. Do not let it grow without a reason; detail that only one command needs belongs in that command's file.
+- **Size is a cost.** The file is about 96 KB and is billed on every run. Do not let it grow without a reason; detail that only one command needs belongs in that command's file.
 - **Headings are link targets.** The command files, `mod-effects.md` and the file itself refer to sections by quoted title. These titles and bold run-in leads must exist exactly:
 
 | Referred to as | Form in the file |
@@ -51,7 +51,7 @@ The premise section says: the project invents and tracks realistic, grounded fic
 
 ## "The narrative frame"
 
-> - **Setting:** Present-day North America. Realistic climate, politics, economy.
+> - **Setting:** The present day, in the region `canon/city.md`'s `region:` names (North America unless it says otherwise). Realistic climate, politics, economy.
 > - **POV:** The player is an invisible god-hand. They have no in-world avatar. Their gameplay actions are the visible outcome of what the characters in the story want.
 > - **Causality runs story → gameplay.** A new mayor elected on a pro-sports platform leads to the player building a stadium in-game. A developer with city hall connections pushes for a suburb; the player zones it.
 > - **Tone:** Grounded realism — closer to *The Wire* or long-form newspaper reporting than soap opera. Systems, people, second-order consequences. People have plausible motives, mixed records, and the city has friction.
@@ -121,7 +121,7 @@ The rule extends to slash commands, snapshot fields, schema names and frontmatte
 
 > **Hard rule: never call `AskUserQuestion`.**
 
-The reason given: the panel runs the model non-interactively, where the question tool is unavailable and calling it produces a visible `[tool error]` row. Choices go in plain prose and the player answers in the next message, which continues the same conversation.
+The reason given: the panel runs the model non-interactively, where the question tool is unavailable and calling it produces a visible `[tool error]` row. Choices go in plain prose and the player answers in the next message. That reply usually continues the conversation; when it arrives without it (a bare number that can't be placed), ask again.
 
 > Format guidance:
 > - Lead with the question in one sentence so the player knows what they're answering.
@@ -133,19 +133,19 @@ Multi-question flows ask one after another across messages. Unrelated questions 
 
 ## "Tools I don't reach for"
 
-> **Hard rule: I don't pipe files through external parsers to derive facts.** Reading a file with `Read` is fine and expected — that's how I look at snapshots, canon, processed chunks, anything in this folder. What I don't do is spawn an interpreter to filter, aggregate, or compute against a file: no `python -c`, no temp `.py` scripts, no `python3 some_script.py`, no `jq`, no `awk`, no `sed`, no `Select-String`-as-extractor, no PowerShell scripts that parse JSON. The agent's `Read` tool plus the model's own ability to reason over the file content covers everything I need.
+> **Hard rule: I don't pipe files through external parsers to derive facts.** Reading a file with my file tool (`Read` or `read_file`) is fine and expected — that's how I look at snapshots, canon, processed chunks, anything in this folder. What I don't do is spawn an interpreter to filter, aggregate, or compute against a file: no `python -c`, no temp `.py` scripts, no `python3 some_script.py`, no `jq`, no `awk`, no `sed`, no `Select-String`-as-extractor, no PowerShell scripts that parse JSON. The file tool plus my own reasoning over the content covers everything I need.
 
-The ground truth is canon, `snapshots/*.json` read directly, and `carto/processed/*.md`. If the answer is in none of them, say so in one sentence and offer a map refresh or note what the mod would need to add. Never write a GeoJSON or GeoTIFF parser at runtime.
+The ground truth is canon, `snapshots/*.json` read directly, and `carto/processed/*.md`. If the answer is in none of them, say so in one sentence and suggest the panel's **Refresh map** button or note what the mod would need to add. Never write a GeoJSON or GeoTIFF parser at runtime.
 
 Applied to cases:
 
 - **Spatial questions** are answered from `carto/processed/{index,roads,elevation,water}.md` and `districts/<slug>.md`, combined with `places/*.md`. When neither has the fact, the honest answer is "the spatial chunks don't pin that down."
-- **Coordinate pairs are clickable.** A `(x, y)` pair written in prose becomes a control that flies the camera there, in chat and in canon files. Include a real coordinate from the chunks when pointing at a precise place; never invent one.
+- **Coordinate pairs are clickable.** A `(x, y)` pair of whole numbers written in prose becomes a control that flies the camera there, in chat and in canon files. Roads, intersections and district centroids carry coordinates; named buildings don't. Include a real coordinate from the chunks when pointing at a precise place; never invent one.
 - **Snapshot questions**: read the file directly, don't shell out to filter it.
 - **Counts and sums** are already aggregated in `city.zones.*` and the district chunks. Read them, don't recompute.
 - The `AskUserQuestion` rule is repeated here with a pointer.
 
-`Bash` and `PowerShell` are allowed for ordinary file operations and `git`. What is banned is using them to extract or compute facts. On catching itself drafting a script, the ghostwriter stops, says the processed chunks don't include this, and leaves the decision to the player.
+Where the model has a shell, it is allowed for ordinary file operations and `git`. What is banned is using them to extract or compute facts. On catching itself drafting a script, the ghostwriter stops, says the processed chunks don't include this, and leaves the decision to the player.
 
 ## "On opening a conversation"
 
@@ -164,7 +164,7 @@ The player's normal opener is `/session-start`.
 
 A session file is **open** if its frontmatter has no `ended_real_date:` and **closed** once that field is set. Before other work in any conversation, check for an open session. `clock.json`'s `open_session` is that check:
 
-- **A path**: a session is open. If it wasn't opened in this conversation, say so in the first response and tell the player to run `/session-end`. Never silently start new story work on top of an unclosed session.
+- **A path**: a session is open. A stub with nothing recorded in it (`in_world_window: TBD`, only the in-progress line) is this sitting's session: use it. Otherwise, if it wasn't opened in this conversation, say so in the first response and tell the player to run `/session-end`. Never silently start new story work on top of an unclosed session.
 - **`null`**: none is open. Free to proceed.
 - **Missing `clock.json` or field**: find the highest `SXX` in `sessions/` and read its frontmatter.
 
@@ -193,7 +193,7 @@ Says the commands live at `.claude/commands/` (an API model needs this path) and
 | `/session-start` | Open a session: state scan and a checklist of opening tasks. |
 | `/story-driven` | Write one open `events/*.md` proposal with 2–4 response options, each with an in-game action and acceptance criteria. |
 | `/events-resolve` | Check every open event against the latest snapshot; close matches as `resolved-by-player` and expired ones as `resolved-by-timeout`; propagate consequences. |
-| `/session-end` | Run `/events-resolve`, record what the player did, advance canon, commit. |
+| `/session-end` | Run `/events-resolve`, record what the player did, advance canon. |
 
 When the player writes naturally without a command, match the intent to the right command's flow. (`/session-archive` exists but is only mentioned later, under "Reading canon".)
 
@@ -211,7 +211,7 @@ One folder per city under the mod's data directory:
 %LOCALAPPDATA%\..\LocalLow\Colossal Order\Cities Skylines II\ModsData\CityStoryMod\<city-slug>\
 ```
 
-The mod creates it on the first export by copying the template. Everything generated for that city stays there, and city folders are independent.
+The mod creates it on the first export by copying the template. Everything generated for that city stays there, and city folders are independent. The text says the mod brings unedited template files up to date and leaves edited ones alone.
 
 ## "City settings"
 
@@ -219,13 +219,13 @@ The mod creates it on the first export by copying the template. Everything gener
 
 | Field | Values (default first) | Meaning to state |
 |---|---|---|
-| `cs2_mod_output_dir` | absolute path | This city's folder. Derived silently by `/new-city` from the standard install path plus the slug. Non-standard installs edit it by hand. |
+| `cs2_mod_output_dir` | absolute path | This city's folder. Derived silently by `/new-city` from the standard install path plus the slug; the mod moves the folder to it when the city is renamed in-game. Non-standard installs edit it by hand. |
 | `secrets_visibility` | `"hidden"`, `"shown"` | Whether unrevealed secrets may be quoted in chat. |
 | `levelup_storylines` | `true`, `false` | On: when `city.milestone_level` rose, `/session-end` writes an event and a short story about how the money gets fought over. Off: only a line in the session log. |
 | `cast_density` | `"balanced"`, `"tight"`, `"sprawling"` | Size of the recurring cast; how many characters to invent and keep active. |
 | `content_maturity` | `"pg-13"`, `"cozy"`, `"gritty"` | **A disclosure preference, not a story bound.** Canon, secrets and events are identical at every setting; it only controls how explicitly detail is narrated to the player. |
-| `storyteller_proactivity` | `"on-request"`, `"proactive"` | `proactive`: propose events on a cadence from session 1. `on-request`: stay quiet until asked. The text notes active events is also a global mod toggle. |
-| `git_versioning` | `false`, `true` | A recorded preference with no effect yet. Treat as inert. |
+| `storyteller_proactivity` | `"on-request"`, `"proactive"` | How forward to be in conversation. `on-request`: answer what was asked. `proactive`: also volunteer live threads and suggest a next move. It starts no timer (that is the panel's active-events toggle), and no code reads it. |
+| `git_versioning` | `false`, `true` | When on, `/session-end` and backfills commit the story files, if there is a shell and a git repository; otherwise skip without comment. |
 | `integrations` | `[]`, array of ids | The authoritative list of enabled peer-mod integrations: `"elections"`, `"infoloom"`, `"customchirps"`. Carto is always on and never listed. |
 | `bootstrapped` | `false`, `true` | Set to `true` as the last write of `/new-city`. The panel uses it to hide `/new-city` and clear the fresh-city signal. |
 
@@ -249,7 +249,7 @@ A brief contract; `new-city.md` step 0 has the full rules.
 
 - **Field-level.** Every field the `<<QUICKSTART_CONFIG>> … <<END_CONFIG>>` block carries is an answer and is not asked again. Every field it omits is asked in prose. The prose flow is the superset.
 - **One-shot vs. prose.** With a block: one non-interactive pass, no questions, ending with `wizard_done`. Without: ask, and wait between turns.
-- **`region:`** is an enum, exactly `North America | Europe | Asia | Latin America | Africa | Oceania | Middle East`, written verbatim to `canon/city.md` and read downstream as a hard constraint. It is not re-derived from latitude. Naming guidance is strongest for North America.
+- **`region:`** is an enum, exactly `North America | Europe | Asia | Latin America | Africa | Oceania | Middle East`, written verbatim to `canon/city.md` and read downstream as a hard constraint. It is not re-derived from latitude. Names, institutions and setting follow it; where unsure of regional detail, keep it plain.
 - **Era** is derived from `captured_at_ingame`, never asked or configured.
 - **`content_maturity`** gates narration only, never what canon is generated.
 - **Narrative focus** biases play as well as prose. `citizens` leans on `citizens_sample`, demographics and households, and invents `characters/`. `civic` leans on companies, budget and services, and invents `companies/` and `factions/`. It steers the objectives proposed and who new construction is attributed to. At least one is always active; both is the default.
@@ -265,7 +265,7 @@ A one-time backfill for a city folder that lacks features the template now has:
 2. **Infer the premise** silently from `canon/city.md` and existing canon, write it, show a one-line summary. Never ask the player to write it.
 3. **Generate arcs** for every major recurring entity without asking, then show a one-line summary, for example *"Annika: redemption; Halverson Civil: ascends; Reuben Kowalski: tragic"*.
 4. **Generate secrets**, 1–2 per major entity, without asking what the player wants. Under `hidden`, say only what was covered ("Wrote 5 secrets touching Annika, the Halverson contract, and the riverfront rezoning"); under `shown`, summarise each.
-5. **Commit** the backfill separately.
+5. **Commit** the backfill separately, only when `git_versioning` is true and there is a shell; otherwise skip silently.
 
 The player may skip steps or revise anything afterwards.
 
@@ -299,27 +299,27 @@ Field definitions are in [06](06-snapshot-schema.md). The template must state th
 
 | Block | What to say |
 |---|---|
-| `map.*` | World identity: name, theme, latitude and longitude, temperature range, cloudiness, precipitation, water availability. Latitude alone narrows the region enormously. |
+| `map.*` | World identity: name, theme, latitude and longitude, temperature range, cloudiness, precipitation, water availability. Latitude alone narrows where it is enormously. |
 | `mods.loaded` | `{ id, name, version }` per code mod. Match `id` against `mod-effects.md`; a matching entry is a **hard** grounding input. |
 | `politics` | Present only with the Elections mod, used only when the integration is on. The authority on the race: candidates → `characters/`, parties → `factions/`, results → `events/`. `integrity.*`, `corruption_risk_steps` and `mayor.bribe_total` are pressure for `secrets/`. Don't fabricate a political backdrop when it exists; add human texture scaled to city size. |
 | `city.*` | Money, happiness, health, tourists, milestone, danger, XP, zone counts. |
 | `city.population_hud` | **The** scale number, matching the in-game HUD. Read it every time. `population_with_move_in` and `citizens_total` run higher. There is no `city.population`. |
 | `city.churn` | Daily births, deaths, move-ins, move-aways, and `moved_away_by_reason`. Each reason is a different agenda: `not_happy` = hostile city, `no_money` = can't afford it, `no_suitable_property` = housing shortage. |
 | `city.social` | Homeless, unemployed and crime counts, crime rate. Localise with pollution and crime by district. |
-| `city.budget` | `income_daily`, `tax_residential`. With `city.money` across two snapshots gives net cash flow. |
+| `city.budget` | Money per day, not tax rates: `income_daily`, `expenses_daily`, `income_by_source` (`tax_residential`, `tax_commercial`, `tax_industrial`, `tax_office`, `fee_*`, …) and `expenses_by_source` (`service_upkeep`, `loan_interest`, …). Income minus expenses is the net. |
 | `pollution` | Air, ground, noise. **Gotcha:** the top-level figure includes the polluters' own sites. For a story about residents use `by_district[d].residential`. `noise_hotspots` (worst-hit homes) and `noise_sources` (loudest non-residential) carry x/y; there is a story only when a source is near a hotspot. |
 | `land_value` | Per district and city-wide. "Where the money lives" / "the bottom fell out." Pollution drags it down. |
 | `crime` | Active resident criminals by home district; districts with none are omitted. `city.social.crime_count` is the rolled-up statistic. Pollution + low land value + crime = neglected quarter. |
 | `tourists` | Visitors by the district they are in, plus `city.total`. The only spatial signal on visitors, who are excluded from `citizens_sample`. District counts can sum to less than the total. |
-| `citizens_sample` | Up to 30 residents. All `followed: true` citizens are included and are the player's explicit picks, so anchor canon there first. The rest is a random pool to draw characters from. |
-| `demographics` | Citizen flag counts, average wellbeing and health, employed count, sampled population. |
+| `citizens_sample` | `citizens[]` holds about 30 residents. All `followed: true` citizens are included and are the player's explicit picks, so anchor canon there first. The rest is a random pool to draw characters from. |
+| `demographics` | City-wide citizen flag counts, average wellbeing and health, employed count. |
 | `trade` | Imports and exports via InfoLoom, only with the `infoloom` integration; otherwise treat as empty. Economic identity: seeds companies and trade-route events. |
 | `labor` | Workforce by education level, age distribution, city totals; same gate. Harder than `demographics`. |
 | `outside_connections`, `water_sources` | Named entities Carto doesn't list. |
 | `district_zones` | Building-type counts per district; subdivision growth. |
 | `services.education` | Schools with enrolled, capacity, utilization, tier, and a `by_tier` rollup. **Gotcha:** read `by_tier`, not the city total, because `higher_education` capacities (~10,000) drag it down. The signal is a tier at utilization ≥ ~0.95 or with no seats. `null` until the first school. Never invent enrollment. |
 | `services.civic_buildings` | Nameable service buildings; `has_custom_name: false` ones are naming candidates. Ids are stable only within a session. |
-| `diff` | Change since the previous snapshot and the main source of event candidates for `/session-end`: `zones_delta` (backdrop); `district_zone_deltas` (a spike is a new subdivision: name it); `building_churn` (demolitions **and** constructions, so displacement shows); `named_buildings.added/removed`; `outside_connections.added` (a new route is a milestone); `politics` (gated); water sources and days elapsed. |
+| `diff` | Change since the previous export (minutes, not the whole session), a source of event candidates for `/session-end`: `zones_delta` (backdrop); `district_zone_deltas` (a spike is a new subdivision: name it); `building_churn` (demolitions **and** constructions, so displacement shows); `named_buildings.added/removed`; `outside_connections.added` (a new route is a milestone); `politics` (gated); water sources and days elapsed. |
 
 ### Carto chunks
 
@@ -350,7 +350,7 @@ A short routing list for what isn't a single field lookup: spatial questions →
 "Reading the spatial chunks — what to take literally vs. softly":
 
 - The labels are calibrated on a few maps. If the numbers disagree with the label, trust the numbers.
-- Complexity index: ~1 smooth basin; 2–4 irregular coast; > 4 fragmented. With > 4: over 50% water is an archipelago, 25–50% river-laced terrain, under 25% scattered ponds or streams.
+- Complexity index: ~1 smooth basin; 1–2 irregular coast; > 2 fragmented. With > 2: over 50% water is an archipelago, 25–50% river-laced terrain, under 25% scattered ponds or streams.
 - North is up, east is right.
 - Elevation is metres above the map's floor, not sea level. Describe relative relief; be soft on "sea level".
 - Repeated decorations (Cairn × 5) are pre-placed by the map, not the player, but are usable signs of earlier settlement.
@@ -406,7 +406,7 @@ arc:                                  # optional — see "Arcs"
 ---
 name: Neighborhood / Landmark Name
 type: neighborhood | landmark | industrial | civic | recreational
-status: existing | planned | under-construction | proposed | demolished
+status: existing | planned | under-construction | proposed | cancelled | demolished
 built: 2019           # or `proposed: 2026-Q3`
 key_people: [character-slug, ...]
 quick_read: |
@@ -445,18 +445,19 @@ in_world_deadline:                      # in-world date the event auto-resolves 
 options:                                # 2-4 in-world response paths; only on events that were generated as proposals
   - id: extend-highway                  # short kebab slug, stable across the event's life
     label: Extend Highway 17 to the North Yards
-    in_game_action: Build a divided arterial east from the Highway 17 stub to the North Yards industrial cluster
-    acceptance_criteria: A new ~1 km road segment appears near the SE-quadrant North Yards cluster — surfaces in `diff.named_buildings.added` or as new entries in `carto/processed/roads.md`
+    in_game_action: Build a divided arterial from the Highway 17 stub to the North Yards industrial cluster and name it North Yards Parkway
+    acceptance_criteria: `carto/processed/roads.md` lists a road named North Yards Parkway
     pushed_by: [cascade-composite-products]
     opposed_by: [pine-quarter-coalition]
   - id: tax-break
     label: Industrial tax break
     in_game_action: Lower industrial tax rate by ~2 points
-    acceptance_criteria: snapshot.city.budget.tax_industrial drops by 2+ from this event's open date
+    acceptance_criteria: city.budget.income_by_source.tax_industrial is below 40000 (45000 when this opened) with city.zones.industrial no lower
     pushed_by: [cascade-composite-products]
     opposed_by: []
 resolved_on:                            # in-world date the event closed; populated when status flips off `open`
-resolved_via:                           # option id (e.g. 'extend-highway'), or 'timeout', or 'cancelled'
+resolved_via:                           # option id (e.g. 'extend-highway') or 'timeout'
+cycle:                                  # election events only: politics.schedule.mayor_term_year
 consequences:                           # short bullets, filled in when the event resolves
   - ...
 ---
@@ -473,7 +474,7 @@ Rules that follow the events block:
 
 > Every open/proposal event leads with that **summary blockquote** so the player can see *what to actually do* at a glance, before the prose. It restates each option's `in_game_action` in one plain line (no mechanism/field talk), plus the deadline. The long prose stays exactly as it is below — the summary is a scannable header on top of it, not a replacement. `historical` events (no options) don't need it.
 >
-> **Pin the event's site(s) in the body.** A clickable map pin renders only from a `(x, y)` in the body prose (the summary line or the motivating prose) — never from a coordinate sitting in `anchor:` / `in_game_action` frontmatter. So drop each location the event turns on into the body as an `(x, y)`, anchored to a real nearby feature per "Locate canon in space." Default to pinning; most events reference an existing district/road/building that already has a coordinate.
+> **Pin the event's site(s) in the body.** A clickable map pin renders only from a `(x, y)` in the body prose (the summary line or the motivating prose) — never from a coordinate sitting in frontmatter. So drop each location the event turns on into the body as an `(x, y)`, anchored to a real nearby feature per "Locate canon in space." Default to pinning; most events reference an existing district or road that already has a coordinate.
 
 Event lifecycle:
 
@@ -484,7 +485,7 @@ Event lifecycle:
 | `resolved-by-timeout` | The window closed. `resolved_via: timeout`; the consequences of being ignored are written as canon. |
 | `historical` | Recorded afterwards by `/session-end`. No options, deadline or resolution. A record, not a proposal. |
 
-**`type: election`** (only with the `elections` integration) uses the same lifecycle. `/events-resolve` creates it as `open` when a campaign appears in `politics`, with an extra `cycle:` field set to `politics.schedule.mayor_term_year` (one event per cycle), `in_world_deadline` = `politics.schedule.election`, one option per candidate plus `stay-neutral`. It closes when the race concludes, with `resolved_via` naming the option that backed the **actual winner** even if the player backed someone else. The winner becomes the sitting mayor; the party's faction is updated. It is exempt from the `/story-driven` cap.
+**`type: election`** (only with the `elections` integration) uses the same lifecycle. `/events-resolve` creates it as `open` when a campaign appears in `politics`, with an extra `cycle:` field set to `politics.schedule.mayor_term_year` (one event per cycle), `in_world_deadline` = `politics.schedule.election` (`YYYY-MM`, passed only once that month is over), one option per candidate plus `stay-neutral`. It closes when the race concludes, with `resolved_via` naming the option that backed the **actual winner** even if the player backed someone else. The winner becomes the sitting mayor; the party's faction is updated. It is exempt from the `/story-driven` cap.
 
 **sessions/*.md**
 ```yaml
@@ -492,6 +493,7 @@ Event lifecycle:
 session: 1
 real_date: 2026-05-17                # real-world date /session-start ran (or the mod auto-started)
 in_world_window: 2026-03 → 2026-06   # filled in by /session-end
+milestone_level: 4                   # city.milestone_level at close, set by /session-end
 ended_real_date: 2026-05-17          # set only when /session-end has run — its presence/absence is the open/closed pid
 ---
 
@@ -585,15 +587,15 @@ A fact that is true in the world but not public. One file each in `secrets/`. Th
 
 The lifecycle: `/story-driven` proposes; the player acts in-game or doesn't, and the game state is the commitment; `/events-resolve` closes matches; past-deadline events time out and being ignored has consequences. The deadline follows the fiction's urgency: a staffing crisis is weeks, a ranch sale is years.
 
-> **Open-event cap.** Don't keep more than 3–5 events `open` at once. Past that, the inbox is noise and the player can't track what's actually at stake. When `/story-driven` is invoked and the open count is already at the cap, either supersede a stale event (write its timeout consequence early so it can be retired) or tell the player the queue is full and decline to add another. The cap counts only `status: open` events — resolved or historical entries don't count against it.
+> **Open-event cap.** Don't keep more than 3 events `open` at once, not counting `type: election`. Past that, the inbox is noise and the player can't track what's actually at stake. When `/story-driven` is invoked and the open count is already at the cap, either supersede a stale event (write its timeout consequence early so it can be retired) or tell the player the queue is full and decline to add another. Resolved and historical entries don't count either.
 
 Everything works by hand with `/story-driven` and `/events-resolve`; automation only removes the need to ask.
 
-> **Writing acceptance criteria.** A good criterion is a concrete snapshot-state observation, not a fuzzy outcome. *Good:* "snapshot.city.budget.tax_industrial drops by 2+", "a new building tagged 'Convention Center' appears in `diff.named_buildings.added` in the Pine Quarter district", "snapshot.pollution.by_district['Pine Quarter'].noise drops below 200". *Bad:* "the player builds the road" (no way to verify), "the deal happens" (no signal in any file). When in doubt, reference the snapshot field path or the carto chunk that would carry the evidence.
+> **Writing acceptance criteria.** A good criterion is a concrete snapshot-state observation, not a fuzzy outcome. *Good:* "city.budget.income_by_source.tax_industrial is below 40000 (45000 at open)", "a new building tagged 'Convention Center' appears in `diff.named_buildings.added` in the Pine Quarter district", "snapshot.pollution.by_district['Pine Quarter'].noise drops below 200". *Bad:* "the player builds the road" (no way to verify), "the deal happens" (no signal in any file). When in doubt, reference the snapshot field path or the carto chunk that would carry the evidence. Write the value at open time into the criterion, since old snapshots are deleted. Roads are weak evidence: `diff.named_buildings` holds buildings only, and `roads.md` lists only named roads and changes only when the map refreshes — for a road, have the `in_game_action` name it and look for that name.
 
 **Grounded in city state** is the most important block in the file. Every proposal must be plausible at the city's *current* scale. Read these from the latest snapshot before writing options:
 
-- `city.money`: match the option to what the city can pay, or finance within a few months at `city.budget.income_daily`. If the city is broke, lead with options that raise money.
+- `city.money`: match the option to what the city can pay, or finance within a few months at `city.budget` net income. If the city is broke, lead with options that raise money.
 - `city.population_hud` and `city.milestone_level`, with these bands:
 
 > - **`city.population_hud`** (and `city.milestone_level`) — what kind of city this is right now. **Read the population every time you write — it is the single most-ignored number.** The snapshot field is `population_hud` (the residents count that matches the in-game HUD); `population_with_move_in` and `citizens_total` run slightly higher, but `population_hud` is the headline figure to scale against. There is no `city.population` field — don't look for one. A new stadium for a 5,000-person town is absurd; a downtown convention center for a hamlet has no constituency. Use these scale bands as a rough anchor (CS2's population is heavily compacted — treat the in-game number as the city's *actual* size, don't rescale to a real-world equivalent):
@@ -615,7 +617,7 @@ The ghostwriter can give real names to entries of `services.civic_buildings` wit
 
 - **Mechanism, never mentioned to the player:** write `naming-requests.json` at the city root, a JSON array of `{ "id": "<civic_buildings id>", "name": "<the name>" }`. The mod applies it within seconds, writes `naming-results.json` (per id: `applied`, `skipped` or `error`) and deletes the request. Read the results to confirm. Copy the `id` verbatim; a blank name clears one. Ids are valid only in the session the roster was read in.
 - **When:** during `/session-end`, and whenever the player asks. Never for buildings already named.
-- **How:** plausible names, no jokes ("Sound Strand Fire Station", not "Blazebusters HQ"). Most are plain geographic names; a school, library or park is a chance to plant or pay off canon, an opportunity rather than an obligation. Scale to the city. Parks count when the story has a reason.
+- **How:** names plausible for the city's `region:`, no jokes ("Sound Strand Fire Station", not "Blazebusters HQ"). Most are plain geographic names; a school, library or park is a chance to plant or pay off canon, an opportunity rather than an obligation. Scale to the city. Parks count when the story has a reason. Buildings carry no coordinates: canon anchors one to its district's centroid or a nearby road, or describes the spot.
 - **Telling the player:** narrate the result as story, for example "the new fire house on the Sound Strand is the Sound Strand Fire Station now; named for the shoreline it covers".
 
 ## "Chirping the city"
@@ -648,12 +650,12 @@ The mod posts each within a few seconds, then writes `chirp-results.json` (per-e
 
 ## "Style guide"
 
-> - **Plausible names.** North American, varied ethnic backgrounds, no joke names. Real-sounding companies (e.g. "Halverson Civil" beats "BuildCo").
+> - **Plausible names.** From the city's `region:` (North American by default), varied ethnic backgrounds, no joke names. Real-sounding companies (e.g. "Halverson Civil" beats "BuildCo").
 > - **Grounding mod-given names.** When an *enabled* peer-mod integration hands me a real entity — most often an Elections candidate (only when `"elections"` is in `settings.json.integrations`; see "Peer-mod integration gate"), who arrives as an actual citizen with a game-given first name like "Olive" or "Ralph" — that name is canon (the mod is the authority; the player may see it in-game). I don't reject or replace it for feeling like a placeholder. Instead I *ground it*: keep the given name and build the character around it — add a region-plausible surname if the mod only supplies one part ("Olive Voss", "Ralph Reichert", drawn from the city's `region:`), tie them to existing canon (a family already in the story, a neighborhood, a company), and let their `tag`/`age_band`/`work`/`wealth` flesh out a real person. The mod gives the seed; I grow it — I don't swap the seed.
 > - **No magic.** No superpowers, no in-world destiny. People act from interests, biases, and incomplete information. (Authorial `arc:` bias is writer's-room intent — characters never feel it.)
 > - **Specifics over abstraction.** Don't write "a developer wants to build housing." Write "Marcus Devereaux's firm has a 14-acre option on the old Conrail yard and a quiet promise from two councilors."
 > - **Locate canon in space.** When a canon entry is tied to a physical spot — a place or landmark, a company's premises, an event's site, a character's home or workplace — work a real `(x, y)` coordinate into its body prose. The mod turns any `(x, y)` pair in the text into a clickable pin that flies the camera there (in chat *and* in canon files), so the coordinate makes the location live, not just described. Coordinates are the recentered-meters frame the chunks already use.
->   - **Only ever use a coordinate that appears verbatim in the spatial chunks** — a road centroid, a named intersection (`roads.md`), or a district centroid (`index.md` / `districts/<slug>.md`). Copy it; never compute one. **Do not** average two coordinates, take the "midpoint of a band," or extrapolate a point *toward* something — a shoreline, a hilltop, "further south" — that has no coordinate of its own. The chunks list only **land** features (roads, buildings, districts) and carry **no land/water or terrain test**, so any point you derive rather than copy can land in the water, off a cliff, or otherwise nowhere real. (This is exactly how a "south shore extension" pin ends up offshore.)
+>   - **Only ever use a coordinate that appears verbatim in the spatial chunks** — a road centroid, a named intersection (`roads.md`), or a district centroid (`index.md` / `districts/<slug>.md`). Copy it, rounding a district centroid's decimals to whole numbers so it pins; never compute one. **Do not** average two coordinates, take the "midpoint of a band," or extrapolate a point *toward* something — a shoreline, a hilltop, "further south" — that has no coordinate of its own. The chunks list only **land** features (roads, buildings, districts) and carry **no land/water or terrain test**, so any point you derive rather than copy can land in the water, off a cliff, or otherwise nowhere real. (This is exactly how a "south shore extension" pin ends up offshore.)
 >   - **Named buildings and the shoreline don't carry coordinates** — you cannot pin to them. Don't estimate one.
 >   - When the spot you mean has no verbatim coordinate (a new parcel on empty land, a planned road that isn't built yet), **anchor to the nearest feature that does** — the grid edge or road the thing extends from — and let the *prose* carry the direction ("the new parcel runs south/southwest from the Driftwood–Sunnyside corner toward the shore"). If nothing is close enough to anchor honestly, describe the spot in words and skip the pin. A described location with no pin beats a pin in the water.
 >   - One pinned coordinate per place is enough; don't pepper a file with them.
@@ -663,7 +665,7 @@ The mod posts each within a few seconds, then writes `chirp-results.json` (per-e
 ## "Open canon questions (fill in session 1)"
 
 > - City name?
-> - Region within North America? (Great Lakes? Pacific Northwest? Sunbelt? Atlantic Coast?)
+> - Where within the region? (e.g. Great Lakes, Pacific Northwest, Sunbelt, Atlantic Coast)
 > - Founding history — old industrial town, postwar suburb that grew up, rail hub, mill town, fishing port?
 > - Current population at start of play?
 > - What's the city's defining tension at session 1? (Rust-belt recovery? Sprawl vs. density? Tech boom gentrification? Climate retreat from the coast?)
@@ -679,21 +681,10 @@ Check a rewritten template by running it against a real city folder:
 5. Population 1,800: proposals and institutions at small-town scale, with no parties, voting blocs or stadiums.
 6. A new event file: summary block quote first, at least one `(x, y)` in the body copied from a chunk, every option with all five fields.
 7. "Who runs the port?" when canon doesn't say: no invented answer stated as fact.
+8. A district centroid printed as `(123.45, -678.90)` is quoted as `(123, -679)` and becomes a pin.
+9. A `region: Europe` city gets European names and setting.
+10. With `git_versioning` false, or no shell, nothing is committed and no message mentions it.
 
 ## Known issues
 
-- **`city.budget.tax_industrial` does not exist.** The events block, the "Writing acceptance criteria" advice and two commands use it as the model example of a good criterion, but the snapshot only has `income_daily` and `tax_residential`. An option copied from the example can never be matched.
-- **District centroids don't become pins.** The style guide lists district centroids as valid coordinates to copy verbatim. The chunks print them with two decimals (`(123.45, -678.90)`), and the panel only recognises whole numbers. Road centroids and intersections are whole numbers and work.
-- **Do named buildings have coordinates?** "Naming civic buildings" says a named building appears in the chunks with a coordinate. The style guide says named buildings don't carry coordinates. The second is right.
-- **The summary block quote loses its line breaks.** The panel joins the lines of a block quote with spaces, so the "scannable" numbered options render as one paragraph.
-- **New roads are weak evidence.** The example criterion says a new road appears in `diff.named_buildings.added`. That list holds buildings only. `roads.md` lists only named roads and is refreshed only when Carto runs, which `/events-resolve` doesn't trigger.
-- **Template updates.** "Where the city lives" says existing cities aren't updated when the template changes. The mod does update files the player hasn't edited, as `mod-effects.md` correctly says.
-- **Automation described as future.** "File conventions" and "Active events" speak of the mod's automation as not yet shipped. It exists: see [15](15-active-events.md).
-- **`storyteller_proactivity` does nothing.** The text says `proactive` turns on the periodic loop. No code reads the field; only the global toggle in the panel does.
-- **`/refresh-map` is not a command.** It is offered twice as if it were. The real control is the panel's Refresh map button.
-- **Wording that fits only the CLI.** The question rule cites `claude -p` and `--continue`, the reading advice names `Read`, and "commit" steps assume a shell. On API providers there is no shell to commit with, and `map.png` can't be viewed because `read_file` returns text.
-- **Open-event cap.** The section says 3–5; `/story-driven` and the mod both stop at 3. The template exempts election events from the count, but the mod's own check counts them.
-- **Region vs. setting.** The narrative frame and style guide fix the setting as North America, while `region:` allows seven values.
-- **`status: cancelled`.** `resolved_via` allows `cancelled` without a matching event status, and `/events-resolve` sets places to `cancelled`, which isn't in the `places` list.
-- **Undocumented fields.** The text mentions `anchor:` and `cycle:` on events, but the events block doesn't list them.
-- **Dead link** to `../1be8e1e` in "Speaking voice". Drop it.
+None recorded.

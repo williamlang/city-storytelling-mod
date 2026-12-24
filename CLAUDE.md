@@ -31,6 +31,7 @@ Data flow:
    │       ├── elevation.md  ← terrain reading + stdev/relief/quadrants
    │       ├── water.md      ← water reading + coastline length + complexity
    │       ├── roads.md
+   │       ├── roads.svg     ← diagram of roads.md, for the player
    │       ├── map.png       ← combined topographic image (terrain, water, roads, zoning, services)
    │       └── districts/<slug>.md
    ├── canon/          ← founding facts, premise (agent infers from spatial data)
@@ -58,10 +59,14 @@ Data flow:
 
 The story flows player → city; the mod flows city → story. Together they close the loop.
 
+Also in the repo: [`spec/`](spec/README.md), a rebuild specification of the whole mod; `site/`, the project website (deployed to GitHub Pages); and `tools/`, developer scripts.
+
+**A code change updates its spec file in the same commit** ([`spec/01-overview.md`](spec/01-overview.md) maps source files to spec files). Each spec file ends in `## Known issues`, which is the bug list.
+
 ## Stack
 
 - **Language:** C#
-- **Runtime (inside CS2):** Unity 2022.3.7f1 with Mono. Target framework is set by `Mod.props` from the Paradox toolchain — **do not override it** in csproj.
+- **Runtime (inside CS2):** Unity 2022.3.62f2 with Mono (the toolchain reports it in `CSII_UNITYVERSION`). Target framework is set by `Mod.props` from the Paradox toolchain — **do not override it** in csproj.
 - **Build SDK:** .NET 8 or 9 SDK works. The CS2 toolchain's own setup screen explicitly accepted .NET 9.0.311 on this machine, despite older Paradox docs saying .NET 8. Trust whatever the toolchain installer says when it checks prerequisites.
 - **IDE:** Visual Studio 2022 Community (free) is the documented path (and gets a "CS2 Mod" project template). Rider also works. **VS Code + `dotnet build` from the CLI is also fine** — there's no IDE-only step, you just have to hand-author the csproj from a reference like Carto.
 - **ECS:** Unity DOTS — Entities, Burst, Collections, Mathematics packages.
@@ -134,16 +139,16 @@ Two surfaces, both file-based, plus a few small side-channel files. The agent's 
 
 ### Surface 1 — JSON snapshots
 
-`snapshots/snapshot-<unix-ts>.json`, one per export. Full state (not deltas — the agent diffs successive files). Schema contract lives in [`docs/snapshot-schema.md`](docs/snapshot-schema.md); currently **v0.12** (`SchemaVersion` in `Systems/ExportSystem.cs`). The summary below is orientation only — the schema doc is the contract. Carries:
+`snapshots/snapshot-<unix-ts>.json`, one per export. Full state (not deltas — the agent diffs successive files). Schema contract lives in [`docs/snapshot-schema.md`](docs/snapshot-schema.md); currently **v0.13** (`SchemaVersion` in `Systems/ExportSystem.cs`). The summary below is orientation only — the schema doc is the contract. Carries:
 
 - **`map.*`** — world identity: `name`, `theme`, `latitude`, `longitude`, `temperature_min_c`/`max_c`, `cloudiness`, `precipitation`, `ground_water_availability`, `surface_water_availability`. Pulled reflectively from `Game.UI.MapMetadataSystem`. Drives the storyteller's founding-prompt sense of climate and region.
-- **`city.*`** — name, three population figures (`population_hud`, `population_with_move_in`, `citizens_total`), money, happiness, health, tourists, attractiveness, danger, milestone, XP, zone counts by type. Also `churn` (births/deaths/move-ins/move-aways, plus `moved_away_by_reason`), `social` (homeless/unemployed/crime) and `budget` (income + residential tax only).
+- **`city.*`** — name, three population figures (`population_hud`, `population_with_move_in`, `citizens_total`), money, happiness, health, tourists, attractiveness, danger, milestone, XP, zone counts by type. Also `churn` (births/deaths/move-ins/move-aways, plus `moved_away_by_reason`), `social` (homeless/unemployed/crime) and `budget` (daily income and expenses, each broken down by source; money, not tax rates).
 - **`pollution`, `land_value`, `crime`, `tourists`** — per-district + city-wide signals. Pollution is air/ground/noise with a residential split and located noise hotspots/sources; crime is active resident criminals by home district; tourists is visitor counts by the district they are in.
-- **`citizens_sample[]`** — up to 30 residents: every `Followed` citizen plus a timestamp-seeded random fill. Name, age band, education, gender, happiness, home district, workplace, school, followed/criminal flags. No wealth tier yet.
+- **`citizens_sample`** — `{ sampled, eligible_total, followed_count, citizens[] }`; the list is every `Followed` citizen plus a timestamp-seeded random fill up to 30. Name, age band, education, gender, happiness, home district, workplace, school, followed/criminal flags. No wealth tier yet.
 - **`services`** — `education` (per-school enrollment vs. capacity + city rollup by tier) and `civic_buildings` (the namable city-service roster that backs `naming-requests.json`).
 - **`outside_connections[]`, `water_sources[]`** — named entities Carto doesn't surface.
 - **`district_zones`** — per-district building-type counts (subdivision-growth signal).
-- **`demographics`** — citizen flag counts, average wellbeing/health, employed count.
+- **`demographics`** — city-wide citizen flag counts, average wellbeing/health, employed count.
 - **`mods.loaded[]`** — enabled code mods, which the storyteller cross-references against the scaffolded `mod-effects.md`.
 - **Peer-mod blocks** — `politics` (Elections mod; `null` when absent), `trade` (InfoLoom; empty arrays when absent) and `labor` (InfoLoom; `null` when absent). The storyteller only acts on them when the matching id is in the city's `settings.json` `integrations[]` (see "Peer-mod integration gate" in `template/CLAUDE.md`).
 - **`diff`** — change-since-last-snapshot block: zone deltas, district zone deltas, per-district `building_churn` (construction + demolition), named-building churn (added/removed/renamed), outside-connection and water-source diffs, `politics` transitions, in-game days elapsed. Computed from in-memory state; `null` on the first snapshot after a save load, because the baseline is reset on that edge.
@@ -154,8 +159,9 @@ Two surfaces, both file-based, plus a few small side-channel files. The agent's 
 
 - **`index.md`** — city spatial index. Map footprint (size in km), districts table, adjacency graph, road network summary, terrain + water teaser lines, named-buildings + decoration list (deduped with `× N` counts).
 - **`elevation.md`** — terrain reading driven by stdev/relief: *Mostly flat / Gently rolling / Hilly / Rugged*, with a "localized high point" suffix when an outlier peak sits on an otherwise flat map. Includes range, mean, stdev, highest/lowest quadrant.
-- **`water.md`** — water reading driven by coverage + complexity + distribution: archipelago vs. river system vs. major lake vs. open sea, with a named dominant quadrant when one stands out. Includes coastline cells, approximate shoreline length (km), shoreline complexity index (~1 = round basin, > 4 = fragmented), and per-quadrant coastline distribution.
+- **`water.md`** — water reading driven by coverage + complexity + distribution: archipelago vs. river system vs. major lake vs. open sea, with a named dominant quadrant when one stands out. Includes coastline cells, approximate shoreline length (km), shoreline complexity index (~1 = round basin, > 2 = fragmented), and per-quadrant coastline distribution.
 - **`roads.md`** — named roads/bridges with combined length and per-segment breakdown.
+- **`roads.svg`** — road-network diagram of the same data, for the player; `roads.md` is what the agent trusts.
 - **`districts/<slug>.md`** — per-district detail: centroid, bounding box, area, neighbors with compass directions, Carto's resident/employee counts, named buildings inside.
 - **`map.png`** — one combined image of the same data: terrain in hypsometric tints, depth-shaded water, district outlines, roads, zoning fills inferred from building data, and color-coded service markers. Names are not drawn on it. Rendered by `CartoProcessor` with the in-repo `PngWriter` / `Raster`.
 
@@ -179,7 +185,7 @@ Every automatic Carto export (this one, the map auto-refresh interval, slash-com
 
 ## Testing
 
-CS2 mod code is glued to `Unity.Entities` and `Game.dll` types that aren't easily mockable, and there's no headless ECS world. So tests live in a sibling `CityStoryMod.Tests` project that targets net48 and **does not reference Game.dll** — it covers only the pure-C# subset.
+CS2 mod code is glued to `Unity.Entities` and `Game.dll` types that aren't easily mockable, and there's no headless ECS world. So tests live in the `tests/CityStoryMod.Tests` project, which targets net48 and **does not reference Game.dll** — it covers only the pure-C# subset.
 
 Test what we can without mocking Unity:
 - String/text helpers (`TextUtils.Slugify`, frontmatter parsing)
@@ -193,20 +199,20 @@ The per-provider `Conversation` subclasses (request bodies, response parsing) ar
 
 Don't try to test Unity-coupled code (`ExportSystem.Export`, anything `EntityManager`-bound, save-load detection, ECS query construction) — the mock infrastructure is more code than the SUT and breaks on every CS2 patch. In-game verification (edit → quit CS2 → build → relaunch → load save) carries that load.
 
-If a useful helper sits inside a `GameSystemBase` subclass, extract it to its own file (e.g. `TextUtils.cs`) so the test project can `<Compile Link>` it without dragging Unity in. Run tests with `dotnet test` from the repo root.
+If a useful helper sits inside a `GameSystemBase` subclass, extract it to its own file (e.g. `TextUtils.cs`) so the test project can `<Compile Link>` it without dragging Unity in. Run tests with `dotnet test` in `tests/CityStoryMod.Tests/`.
 
 The React panel has its own vitest suite (`npm test` in `UI/`) and a browser harness with mocked CS2 bindings (`npm run dev:web`, sources in `UI/dev/`). The harness is Chromium, not the game's Cohtml runtime — see [`UI/coherent.md`](UI/coherent.md) for where the two differ.
 
 ## Status
 
-Working end-to-end. Schema **v0.12**. Mod and agent together produce a city's founding context on the first export of a fresh save, and the agent runs from inside the game through the Ghostwriter panel.
+Working end-to-end. Schema **v0.13**. Mod and agent together produce a city's founding context on the first export of a fresh save, and the agent runs from inside the game through the Ghostwriter panel.
 
 What's wired up:
 - Project structure: `CityStoryMod.csproj`, `Mod.cs` (IMod), `Settings.cs`, `Properties/PublishConfiguration.xml`, `Systems/ExportSystem.cs`. Builds via the Paradox toolchain; auto-deploys to the local Mods folder.
 - **Export pipeline layout.** `Systems/ExportSystem.cs` owns only the *when* (triggers, gates, clock heartbeat) and the snapshot assembly + city-folder handling. Each snapshot block is read by a collector in `Systems/Collectors/` (they share ECS access through `CityContext`; `DistrictIndex` resolves a building's district name once per export). The storyteller's write-back channels (`naming-requests.json`, `chirp-requests.json`) live in `Systems/Requests/`, and the deferred Carto run in `Systems/CartoExportRunner.cs`. Everything that needs no game types is pure C# and unit-tested: `Snapshot/` (the `diff` block, retention, in-game calendar, label mappings), `SessionStub.cs`, `CityRename.cs`. New snapshot fields go in a collector; new comparison logic goes in `Snapshot/SnapshotDiff.cs` with a test.
 - Mod registers a Settings sidebar entry in CS2 Options with localized labels (en-US). Settings: `IntervalMinutes` (0 turns the interval trigger off), `MapRefreshEnabled` + `MapRefreshMinutes`, `AutoSessionStartOnSaveLoad`, `ActiveEventsIntervalMinutes`, `Provider`, `ApiKey` (masked behind `RevealApiKey`, which resets to off on every mod load), `Model`, `OllamaBaseUrl`, `ShowToolCalls`, and an Open story folder button. `ActiveEventsEnabled` is persisted with them but hidden from Options — its toggle is in the Ghostwriter panel.
 - Four systems, all registered with `UpdateBefore<T>(SystemUpdatePhase.UIUpdate)` in `Mod.OnLoad` (so they tick under pause): `ExportSystem`, `PromptUISystem`, `ActiveEventsSystem`, `CameraNavSystem`. Three export triggers: **Ctrl+Shift+E** hotkey, wall-clock interval, and save-load edge (the false → true edge of "in game with a ready City").
-- **Snapshot v0.12** — emits `map.*`, `city.*` (with `churn` / `social` / `budget`), `pollution`, `land_value`, `crime`, `tourists`, `citizens_sample`, `services`, `demographics`, `district_zones`, `outside_connections`, `water_sources`, `mods`, the peer-mod blocks `politics` / `trade` / `labor`, and a full `diff` block. See [`docs/snapshot-schema.md`](docs/snapshot-schema.md).
+- **Snapshot v0.13** — emits `map.*`, `city.*` (with `churn` / `social` / `budget`), `pollution`, `land_value`, `crime`, `tourists`, `citizens_sample`, `services`, `demographics`, `district_zones`, `outside_connections`, `water_sources`, `mods`, the peer-mod blocks `politics` / `trade` / `labor`, and a full `diff` block. See [`docs/snapshot-schema.md`](docs/snapshot-schema.md).
 - **Template sync.** `template/` is embedded in the DLL as resources. `TemplateScaffolder.Sync` runs on every export and moves unmodified template files forward when the template changes; files the player edited are left alone. It tracks what it wrote in `<cityDir>/.template-manifest.json`.
 - **Peer-mod bridges** in `Storyteller/`, all reflective with no compile-time reference, each disabling itself when its mod is missing or its API has drifted: `ElectionsBridge` (reads the Elections mod's `ElectionState` singleton into `politics`), `InfoLoomBridge` (reads InfoLoomTwo's trade, workforce and demographics systems into `trade` / `labor`, forcing a recalculation first because those systems only update while their panel is open), and `CustomChirpsBridge` (outbound: posts storyteller-written chirps to the in-game Chirper).
 - **Carto peer-mod integration** via `Storyteller/CartoBridge.cs` (reflective, no compile-time dependency on Carto.dll). Requests `Area + Building + Network + Raster` systems → `District + Building + MapTile + Road` features, plus `Elevation + Depth` GeoTIFFs.
@@ -214,8 +220,8 @@ What's wired up:
 - **First-Carto-on-new-city auto-trigger.** New city detected via `!Directory.Exists("<dir>/carto/processed")` on the save-load edge → `RequestCartoExport()` queued before the agent ever opens the folder.
 - **Founding flow on the agent side** — `template/.claude/commands/new-city.md` reads spatial data first (snapshot.map.* + carto/processed/*) as the primary anchor, and reads `carto/processed/map.png` (the mod-generated combined topographic image — a raster the agent can actually see, replacing the former multi-MB SVG that came back as XML text) as its secondary visual signal. No player-supplied screenshot needed. Premise inference in `template/CLAUDE.md` lists spatial signals as priority-2 inputs.
 - **In-game storyteller runtime** (`Storyteller/`). `Settings.Provider` picks one of five paths. Four go through the mod's own loop: `AnthropicConversation`, `OpenAiConversation`, `GeminiConversation` and `OllamaConversation` each hold their provider's wire format behind the `Conversation` base, and `AgentLoop` drives them (city `CLAUDE.md` as system prompt, up to 50 hops) with the file tools in `ToolSchemas` / `ToolExecutor` — `read_file`, `write_file`, `edit_file`, `append_file`, `list_dir`, `glob`, all confined to the city dir, plus `wizard_done`. `HttpRetry` retries 408/409/429/5xx and connection failures. The fifth, `AnthropicCLI`, is `ClaudeCliRunner`: it spawns `claude -p --permission-mode acceptEdits --output-format stream-json --verbose` in the city dir with the prompt on stdin, and Claude Code runs its own tool loop. `StorytellerRun` routes between the two; `StorytellerDispatcher` allows one run at a time and drains completion onto the main thread.
-- **Chat continuity.** A prompt typed into the panel continues the previous one: API providers park the `Conversation` on the dispatcher (keyed by provider, model and city dir, dropped above ~120k tokens of context; Ollama never resumes), and the CLI path passes `--continue`. Slash-command and autonomous runs always start cold. Clearing the chat resets both, and the save-load edge and a city rename clear the chat.
-- **Active events** (`Systems/ActiveEventsSystem.cs`, off by default). When enabled it fires `/story-driven` every `ActiveEventsIntervalMinutes` of wall clock, skipping while the sim is paused, the player has been idle for 5 minutes, or 3 events are already open; and it runs `/events-resolve` after each export when any event is still open.
+- **Chat continuity.** A prompt typed into the panel continues the previous one (autonomous runs don't share that session): API providers park the `Conversation` on the dispatcher (keyed by provider, model and city dir, dropped above ~120k tokens of context; Ollama never resumes), and the CLI path passes `--continue`. Slash-command and autonomous runs always start cold. The panel's clear-chat control resets both, and the save-load edge and a city rename clear the chat.
+- **Active events** (`Systems/ActiveEventsSystem.cs`, off by default). When enabled it fires `/story-driven` every `ActiveEventsIntervalMinutes` of wall clock, skipping while the sim is paused, the player has been idle for 5 minutes, or 3 events are already open (`type: election` events don't count); and it runs `/events-resolve` after each export when any event is still open.
 - **Quickstart wizard.** On an un-bootstrapped city the panel offers a native founding form (`QuickstartWizard.tsx`). `QuickstartConfig` turns its answers into a `<<QUICKSTART_CONFIG>>` block appended to `/new-city`, so founding is a single run with no questions; the agent reports back through the `wizard_done` tool, and `settings.json`'s `bootstrapped: true` is the authoritative completion signal. Spec in [`docs/quickstart-wizard.md`](docs/quickstart-wizard.md).
 - **Ghostwriter panel UI** (`Systems/PromptUISystem.cs` + `UI/src/mods/storyteller/`): chat with a slash-command menu, a canon browser kept live by a `FileSystemWatcher`, a file viewer, an open-events inbox, the Story Settings editor (writes the preference fields of `settings.json` directly, no model call), the Refresh map button, and the active-events toggle. Map coordinates in chat text are clickable and fly the camera there through `CameraNavSystem`. `/new-city` and `/session-end` also queue a Carto refresh when started from the panel.
 - **`clock.json` heartbeat + instance pointers.** `ExportSystem.WriteClockFile` rewrites `<cityDir>/clock.json` every ~10 s with the live in-world date *and* the two paths the agent would otherwise glob for — `latest_snapshot`, `open_session` (null when none is open) — plus `bootstrapped`. Resolvers live in `Storyteller/CityPointers.cs` (pure C#, unit-tested); the template docs point every opener at them so a cold `claude -p` response costs ~2 batched round-trips instead of ~6 sequential ones. Not part of the snapshot schema — no version bump.
@@ -223,7 +229,7 @@ What's wired up:
 Known caveats / open questions:
 - **Raw `Citizen` count ≠ HUD population.** The `Citizen` ECS component is broader: includes tourists, commuters, and transient/spawning entities. For a sensor mod this is more useful than the HUD number, but it surprises people who compare. The snapshot now carries both (`city.population_hud` and `city.citizens_total`), and `tourists` counts visitors separately; there is still no commuter breakdown.
 - **Peer-mod blocks depend on other people's internals.** `politics`, `trade` and `labor` are read by name through reflection, so a rename in Elections or InfoLoom yields a missing value or a null block, not a crash — check the log when one goes quiet after a peer-mod update.
-- **`city.budget` is partial** — income and residential tax only.
+- **`city.budget` is money, not rates.** Tax income moves with the size of the tax base as well as the rate, so it can't be read as a tax rate.
 - **Localization is en-US only** and lives in code (`Locale.cs`) rather than embedded JSON. Fine for one language; if we add more, switch to embedded `Locale/*.json` like Carto.
 - **Carto's elevation TIFF doesn't render visibly in basic image viewers** (data sits in a narrow band of Int16 with no NoData mask, so naive viewers see all-black). Use QGIS/GIMP/IrfanView for visual inspection. Data is correct; only display is affected.
 - **Carto exports map-generated default roads** alongside player-laid ones in `Network_Centerline.json`. Even t=0 cities show ~270+ road segments. The storyteller shouldn't treat every named road as player intent — highways especially are almost always map-generated.
@@ -240,7 +246,7 @@ Trade flows and the workforce/age aggregates shipped in v0.12 through InfoLoom. 
 
 ## Gotchas
 
-- **Unity version is locked at 2022.3.7f1.** Do not install newer. The toolchain matches this version exactly.
+- **The Unity version is the toolchain's choice** (2022.3.62f2 at present; `CSII_UNITYVERSION` says which). Don't install a different one by hand.
 - **No hot-reload for mods.** Once CS2 (Mono) loads your DLL, Windows memory-maps it and holds an exclusive lock until the process exits. `dotnet build`'s post-deploy step will fail with `MSB3231: Access to the path '...' is denied` until you fully quit CS2. The dev loop is **edit → quit CS2 → `dotnet build` → relaunch → load save**. Quicksave (F5) before quitting and quickload (F9) after launching makes the cycle bearable.
 - **`Settings.RegisterInOptionsUI()` is required for the mod to appear in the Options sidebar.** Without it, the mod loads and runs fine but is invisible in the UI. Easy to mistake for "the mod didn't load" — check `Logs/<ModName>.log` first.
 - **`SystemUpdatePhase.GameSimulation` doesn't tick while the game is paused.** For input handling or wall-clock cadence, register your system at `SystemUpdatePhase.UIUpdate` instead — it keeps ticking under pause and is also the right phase for input-related work.

@@ -15,8 +15,8 @@ The story is set in the present day. The in-world calendar runs roughly parallel
 
 - Phones, EVs, remote work, e-commerce, ride-share, climate anxiety, post-pandemic civic budgets — all in play.
 - No speculative tech. No autonomous vehicle utopias. Self-driving exists at the level it does in 2026.
-- Federal and state context exists in the background but is rarely a direct character — this is a local story.
-- Money is in current US/Canadian dollars depending on which side of the border the city sits.
+- National and regional context exists in the background but is rarely a direct character — this is a local story.
+- Money, government and institutions follow the city's `region:` (`canon/city.md`).
 
 ## Time passes
 

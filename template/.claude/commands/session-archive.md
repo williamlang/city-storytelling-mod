@@ -6,8 +6,8 @@ order: 50
 Compress sessions older than ~2 in-world months into monthly archive summaries so the agent doesn't re-read the full playthrough log on every run.
 
 **1. Survey state silently:**
-- Current in-world date — pull it from the latest snapshot or the most recent session file.
-- All files in `sessions/` (excluding `sessions/archive/`).
+- Current in-world date — `clock.json`'s `in_world_date` (fall back to the latest snapshot's `captured_at_ingame` if `clock.json` is missing).
+- All files in `sessions/` (excluding `sessions/archive/`). Skip open sessions and files that only say where their content moved.
 - Existing archive files in `sessions/archive/` so you know what's already compressed.
 
 **2. Identify what to compress.** A session file qualifies if its in-world date is more than **2 in-world months** before the current in-world date. Group qualifying files by their in-world month (the month *the session covered*, not the real-world session date).
@@ -45,7 +45,7 @@ One-paragraph overview of what this month was *about* in-world.
 - [Reference threads that resolved this month — referenced for posterity, no longer load-bearing.]
 ```
 
-**4. Delete the original full-fidelity session files** for the month. The archive file is the canonical record from this point. If the player has the city dir under their own git, history is preserved there — don't worry about it being lost.
+**4. Delete the original full-fidelity session files** for the month. If no tool can delete, replace each one's content with a closed pointer instead (`---`, `ended_real_date: <its value>`, `---`, `Archived in sessions/archive/YYYY-MM.md`). The archive file is the canonical record from this point. If the player has the city dir under their own git, history is preserved there — don't worry about it being lost.
 
 **5. Report** which months were compressed and which sessions made it into each archive file. Keep recent sessions (last 2 in-world months) full-fidelity — they're still load-bearing context for the next play session.
 
