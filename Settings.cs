@@ -156,9 +156,10 @@ namespace CityStoryMod
         [SettingsUIHideByCondition(typeof(Settings), nameof(IsOllamaProvider), invert: true)]
         public string OllamaBaseUrl { get; set; }
 
-        // Context window requested from Ollama (num_ctx). The system prompt
-        // alone is about 24k tokens, more than Ollama allows by default on
-        // most machines, and it truncates without saying so.
+        // Context window requested from Ollama (num_ctx). Ollama truncates
+        // without saying so, and its own default is too small on most machines:
+        // the system prompt is about 24k tokens, founding a city needs over
+        // 40k in all, and the snapshot of a grown city adds up to 30k.
         [SettingsUISlider(min = 8192, max = 262144, step = 8192, scalarMultiplier = 1, unit = "")]
         [SettingsUIHideByCondition(typeof(Settings), nameof(IsOllamaProvider), invert: true)]
         public int OllamaContextTokens { get; set; }
@@ -197,7 +198,7 @@ namespace CityStoryMod
             RevealApiKey = false;
             Model = "claude-opus-5-5";
             OllamaBaseUrl = "http://localhost:11434";
-            OllamaContextTokens = 32768;
+            OllamaContextTokens = 65536;
             ShowToolCalls = false;
         }
 

@@ -225,7 +225,7 @@ public class OllamaConversation : Conversation
   ],
   "tools": [ { "type": "function", "function": { "name": "read_file", "description": "...", "parameters": { } } } ],
   "stream": false,
-  "options": { "num_ctx": 32768, "num_predict": 8192 }
+  "options": { "num_ctx": 65536, "num_predict": 8192 }
 }
 ```
 

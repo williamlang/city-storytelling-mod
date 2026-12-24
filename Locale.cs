@@ -80,7 +80,7 @@ namespace CityStoryMod
 
             ["Options.OPTION[CityStoryMod.CityStoryMod.Mod.Settings.OllamaContextTokens]"] = "Ollama context size (tokens)",
             ["Options.OPTION_DESCRIPTION[CityStoryMod.CityStoryMod.Mod.Settings.OllamaContextTokens]"] =
-                "How much text the Ollama model can keep in view at once. The Ghostwriter's instructions alone take about 24,000 tokens, so smaller values cut them off without any error. Larger values need more memory (RAM or VRAM) and can make replies much slower if the model no longer fits on your graphics card. Only used when Provider is Ollama.",
+                "How much text the Ollama model can keep in view at once. The Ghostwriter needs about 40,000 tokens to found a city and more once it has grown; with less, Ollama cuts off its instructions without any error. Larger values need more memory (RAM or VRAM) and can make replies much slower if the model no longer fits on your graphics card. Only used when Provider is Ollama.",
 
             ["Options.OPTION[CityStoryMod.CityStoryMod.Mod.Settings.ShowToolCalls]"] = "Show tool calls in Ghostwriter output",
             ["Options.OPTION_DESCRIPTION[CityStoryMod.CityStoryMod.Mod.Settings.ShowToolCalls]"] =

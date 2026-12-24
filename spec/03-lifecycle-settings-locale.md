@@ -79,7 +79,7 @@ In declaration order, which is the order Options shows them. All have public get
 | `ApiKey` | string | `""` | Text input. `HideByCondition(ApiKeyEditorHidden)` | not CLI and key revealed |
 | `Model` | string | `"claude-opus-5-5"` | Text input | always |
 | `OllamaBaseUrl` | string | `"http://localhost:11434"` | Text input. `HideByCondition(IsOllamaProvider, invert: true)` | provider is Ollama |
-| `OllamaContextTokens` | int | `32768` | Slider 8192–262144, step 8192. `HideByCondition(IsOllamaProvider, invert: true)` | provider is Ollama |
+| `OllamaContextTokens` | int | `65536` | Slider 8192–262144, step 8192. `HideByCondition(IsOllamaProvider, invert: true)` | provider is Ollama |
 | `ShowToolCalls` | bool | `false` | Toggle | always |
 | `OpenStoryFolder` | bool, set only | — | `[SettingsUIButton]`. The setter ignores its value and opens the folder | always |
 
@@ -216,7 +216,7 @@ Options (label, then description). Backticks inside a description are part of th
 
 **`OllamaContextTokens`** — Ollama context size (tokens)
 
-> How much text the Ollama model can keep in view at once. The Ghostwriter's instructions alone take about 24,000 tokens, so smaller values cut them off without any error. Larger values need more memory (RAM or VRAM) and can make replies much slower if the model no longer fits on your graphics card. Only used when Provider is Ollama.
+> How much text the Ollama model can keep in view at once. The Ghostwriter needs about 40,000 tokens to found a city and more once it has grown; with less, Ollama cuts off its instructions without any error. Larger values need more memory (RAM or VRAM) and can make replies much slower if the model no longer fits on your graphics card. Only used when Provider is Ollama.
 
 **`ShowToolCalls`** — Show tool calls in Ghostwriter output
 

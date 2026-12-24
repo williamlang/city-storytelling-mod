@@ -8,8 +8,8 @@ namespace CityStoryMod.Storyteller
 {
     // Executes the file/dir tools the agent calls. All paths are resolved against
     // the city dir; absolute paths, .. traversal, Windows path tricks and any
-    // resolved path that escapes the city root are rejected. State is per-run — instantiate one per
-    // AgentLoop invocation.
+    // resolved path that escapes the city root are rejected. State is per-run —
+    // instantiate one per AgentLoop invocation.
     public class ToolExecutor
     {
         readonly string _cityDirFull;
