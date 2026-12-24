@@ -13,25 +13,15 @@ using Newtonsoft.Json.Linq;
 
 namespace CityStoryMod.Systems
 {
-    // Bridges the in-game React panel (UI/src/mods/promptWindow/*) to the C#
-    // storyteller dispatcher. Registers five ValueBindings (read by React via
-    // `useValue`) and three TriggerBindings (called by React via `trigger`):
+    // Bridges the in-game React panel (UI/src/mods/storyteller/*) to the C#
+    // storyteller: ValueBindings the panel reads with `useValue` (chat history,
+    // run state, canon browser, events inbox, story settings and so on) and
+    // TriggerBindings it calls with `trigger`. spec/16-panel-bridge.md lists
+    // each one.
     //
-    //   messages          — JSON array of ChatMessage rows (user / assistant)
-    //   isRunning         — true while a run is in flight
-    //   tokenSummary      — short formatted token-usage line, updated per turn
-    //   lastError         — non-empty when the most recent run failed
-    //   availableCommands — JSON array of SlashCommand rows scanned from the
-    //                       city's .claude/commands/*.md (name + description)
-    //
-    //   submitPrompt(text)   — start a free-form run with the given prompt
-    //   cancelRun()          — cancel the in-flight run
-    //   clearMessages()      — wipe the chat history (UI-side only)
-    //
-    // Conversation events fire on the dispatcher's worker thread; this system
-    // buffers them on a ConcurrentQueue and drains onto the main thread in
-    // OnUpdate before touching the value bindings (which require main-thread
-    // access).
+    // Run start and finish arrive on the main thread. Conversation events
+    // arrive on the dispatcher's worker thread, where bindings must not be
+    // touched, so they are queued and applied in OnUpdate.
     public partial class PromptUISystem : UISystemBase
     {
         const string Group = "CityStoryMod";
@@ -46,6 +36,9 @@ namespace CityStoryMod.Systems
         ValueBinding<bool> _cartoExportingBinding;
         ValueBinding<string> _cartoResultBinding;
         ValueBinding<string> _runNameBinding;
+        // What a successful run still has to tell the player (hop cap, cut-off
+        // reply). Kept apart from lastError, which means the run failed.
+        ValueBinding<string> _lastNoticeBinding;
         ValueBinding<bool> _cartoAvailableBinding;
         // True when the current LLM provider isn't configured enough to run
         // (no API key for a hosted provider, or no model id). Drives the
@@ -119,19 +112,20 @@ namespace CityStoryMod.Systems
         FileSystemWatcher _canonWatcher;
         string _canonWatcherCityDir;
         long _canonChangeTicksUtc;
+        // The same watcher's stamp for settings.json, which decides what the
+        // command list, canon tree, quickstart offer and settings editor show.
+        long _settingsChangeTicksUtc;
         const int CanonRescanDebounceMs = 250;
 
         readonly List<ChatMessage> _messages = new List<ChatMessage>();
-        readonly ConcurrentQueue<ChatMessage> _pendingMessages = new ConcurrentQueue<ChatMessage>();
+        readonly ConcurrentQueue<(int stamp, ChatMessage message)> _pendingMessages =
+            new ConcurrentQueue<(int stamp, ChatMessage message)>();
+        readonly ChatEpoch _chatEpoch = new ChatEpoch();
 
         // Per-run accumulator updated off-thread by event handlers, drained
         // onto the binding in OnUpdate. Reset on each new run start.
         TokenUsage _liveUsage;
         bool _pendingUsageUpdate;
-        bool _pendingRunStart;
-        bool _pendingRunFinish;
-        RunResult _pendingFinishResult;
-        string _pendingRunName = "";
         int _cartoResultSeq;
 
         public override GameMode gameMode => GameMode.Game | GameMode.Editor | GameMode.MainMenu;
@@ -151,6 +145,7 @@ namespace CityStoryMod.Systems
             // Name of the run in flight ("" when idle), so the UI can tell the
             // founding run apart from a chat prompt or an autonomous event.
             _runNameBinding = new ValueBinding<string>(Group, "runName", "");
+            _lastNoticeBinding = new ValueBinding<string>(Group, "lastNotice", "");
             _cartoAvailableBinding = new ValueBinding<bool>(Group, "cartoAvailable", false);
             _setupNeededBinding = new ValueBinding<bool>(Group, "setupNeeded", ComputeSetupNeeded());
             // Initial value reflects the persisted ModSetting. PromptUISystem
@@ -193,6 +188,7 @@ namespace CityStoryMod.Systems
             AddBinding(_cartoExportingBinding);
             AddBinding(_cartoResultBinding);
             AddBinding(_runNameBinding);
+            AddBinding(_lastNoticeBinding);
             AddBinding(_cartoAvailableBinding);
             AddBinding(_setupNeededBinding);
             AddBinding(_activeEventsEnabledBinding);
@@ -232,13 +228,21 @@ namespace CityStoryMod.Systems
             }
         }
 
-        // ---- Dispatcher event handlers (background thread) ----
+        // ---- Dispatcher event handlers ----
 
+        // Main thread, from inside dispatcher.Start. Applied here and not
+        // deferred to OnUpdate, so that a run refused in the same tick can't
+        // have its explanation wiped by this run's start.
         void OnRunStarted(string runName)
         {
+            _chatEpoch.RunStarted();
             _liveUsage = default;
-            _pendingRunName = runName ?? "";
-            _pendingRunStart = true;
+            _pendingUsageUpdate = false;
+            _runNameBinding.Update(runName ?? "");
+            _isRunningBinding.Update(true);
+            _lastErrorBinding.Update("");
+            _lastNoticeBinding.Update("");
+            _tokenSummaryBinding.Update("");
         }
 
         void OnAssistantTurn(AssistantTurn turn)
@@ -259,11 +263,11 @@ namespace CityStoryMod.Systems
             }
             if (!string.IsNullOrWhiteSpace(text))
             {
-                _pendingMessages.Enqueue(new ChatMessage
+                _pendingMessages.Enqueue((_chatEpoch.RunStamp, new ChatMessage
                 {
                     role = "assistant",
                     text = text,
-                });
+                }));
             }
             _liveUsage = _liveUsage + turn.Usage;
             _pendingUsageUpdate = true;
@@ -288,11 +292,11 @@ namespace CityStoryMod.Systems
                     content = content.Substring(0, MAX) + $"\n… [+{content.Length - MAX:N0} chars truncated]";
                 }
                 string prefix = r.IsError ? "[tool error]" : "[tool result]";
-                _pendingMessages.Enqueue(new ChatMessage
+                _pendingMessages.Enqueue((_chatEpoch.RunStamp, new ChatMessage
                 {
                     role = "assistant",
                     text = $"{prefix} {content}",
-                });
+                }));
             }
         }
 
@@ -401,15 +405,21 @@ namespace CityStoryMod.Systems
             }
         }
 
-        // Watcher event — fires on a thread pool worker. Filter to the
-        // canon-managed subdirs (the watcher itself is rooted at the city
-        // dir with IncludeSubdirectories, so we get noise from snapshots/
-        // and carto/ too) and stamp the change-time. OnUpdate handles the
-        // debounce + rescan on the main thread.
+        // Watcher event — fires on a thread pool worker. Filter to
+        // settings.json and the canon-managed subdirs (the watcher itself is
+        // rooted at the city dir with IncludeSubdirectories, so we get noise
+        // from snapshots/, carto/ and clock.json too) and stamp the
+        // change-time. OnUpdate handles the debounce + rescan on the main
+        // thread.
         void OnCanonFsChange(object sender, FileSystemEventArgs e)
         {
             string rel = TryGetRelative(e.FullPath, _canonWatcherCityDir);
             if (rel == null) return;
+            if (string.Equals(rel, "settings.json", StringComparison.OrdinalIgnoreCase))
+            {
+                System.Threading.Interlocked.Exchange(ref _settingsChangeTicksUtc, DateTime.UtcNow.Ticks);
+                return;
+            }
             // First path segment tells us which subdir the change is in.
             int slash = rel.IndexOfAny(new[] { '/', '\\' });
             string top = slash >= 0 ? rel.Substring(0, slash) : rel;
@@ -446,38 +456,95 @@ namespace CityStoryMod.Systems
             base.OnDestroy();
         }
 
+        // Main thread, from dispatcher.Tick.
         void OnRunFinished(RunResult result)
         {
-            _pendingRunFinish = true;
-            _pendingFinishResult = result;
             // The agent may have written files that change which commands
             // apply (e.g. /new-city writing canon/playthrough-premise.md
-            // should hide its own button) or added new canon entries.
-            // Invalidate both scan caches so the next OnUpdate tick re-walks.
+            // should hide its own button) or added new canon entries and
+            // events. Invalidate the scan caches so the next OnUpdate tick
+            // re-walks.
             _commandsScannedCityDir = null;
             _canonScannedCityDir = null;
+            _openEventsScannedCityDir = null;
             // A finished /new-city run may have flipped settings.bootstrapped;
             // re-evaluate the fresh-city signal so the flash/banner clear.
             _quickstartDirty = true;
             // …and may have written settings.json (founding, or a chat edit) —
             // force the Story Settings editor's snapshot to rebuild next tick.
             _storySettingsScannedCityDir = null;
+
+            // The last replies and the founding summary go out before the panel
+            // hears that the run is over.
+            DrainMessages();
+            PublishWizardDone();
+            _isRunningBinding.Update(false);
+            _runNameBinding.Update("");
+
+            if (!_chatEpoch.RunIsCurrent)
+            {
+                _log.Info("Run ended after the chat was cleared; its outcome isn't shown.");
+                return;
+            }
+            if (result.TotalUsage.InputTokens + result.TotalUsage.OutputTokens > 0)
+            {
+                _liveUsage = result.TotalUsage;
+                _tokenSummaryBinding.Update(FormatTokens(_liveUsage));
+            }
+            _lastErrorBinding.Update(result.Success ? "" : (result.Message ?? "Run failed"));
+            _lastNoticeBinding.Update(result.Success ? (result.Message ?? "") : "");
+            if (result.Success && !string.IsNullOrEmpty(result.Message))
+                _log.Info($"Run notice shown in the panel: {result.Message}");
+        }
+
+        void DrainMessages()
+        {
+            bool dirty = false;
+            while (_pendingMessages.TryDequeue(out (int stamp, ChatMessage message) pending))
+            {
+                if (!_chatEpoch.IsCurrent(pending.stamp)) continue;
+                _messages.Add(pending.message);
+                dirty = true;
+            }
+            if (dirty) PublishMessages();
+        }
+
+        void PublishMessages()
+        {
+            _messagesBinding.Update(JsonConvert.SerializeObject(_messages));
+        }
+
+        // Drains a wizard_done founding summary stashed by the tool executor on
+        // the run's worker thread into the binding the result card reads. One
+        // from a run that outlived its chat is thrown away: it describes the
+        // previous city.
+        void PublishWizardDone()
+        {
+            string wizardDone = ToolExecutor.TakePendingWizardDone();
+            if (string.IsNullOrEmpty(wizardDone) || !_chatEpoch.RunIsCurrent) return;
+            _wizardDoneBinding.Update(wizardDone);
+            // Founding reported — the city is no longer fresh. (The
+            // bootstrapped flip from the same run also clears it, but this
+            // is the immediate signal.)
+            _quickstartDirty = true;
+        }
+
+        // True once after a watcher stamp has been quiet for the debounce time.
+        static bool ChangeSettled(ref long stamp)
+        {
+            long changeTicks = System.Threading.Interlocked.Read(ref stamp);
+            if (changeTicks == 0) return false;
+            double sinceMs = TimeSpan.FromTicks(DateTime.UtcNow.Ticks - changeTicks).TotalMilliseconds;
+            if (sinceMs < CanonRescanDebounceMs) return false;
+            System.Threading.Interlocked.Exchange(ref stamp, 0);
+            return true;
         }
 
         // ---- Drain (main thread) ----
 
         protected override void OnUpdate()
         {
-            bool messagesDirty = false;
-            while (_pendingMessages.TryDequeue(out ChatMessage msg))
-            {
-                _messages.Add(msg);
-                messagesDirty = true;
-            }
-            if (messagesDirty)
-            {
-                _messagesBinding.Update(JsonConvert.SerializeObject(_messages));
-            }
+            DrainMessages();
 
             // Refresh available commands + canon tree once per city, and
             // again whenever a run finishes (the cache is invalidated in
@@ -491,8 +558,8 @@ namespace CityStoryMod.Systems
             }
 
             // Fresh-city signal. Recompute only when something that could change
-            // it happened (city switch, run finish, save-load edge, dismiss) —
-            // reads settings.json, so we don't want it every frame.
+            // it happened (city switch, run finish, save-load edge, settings.json
+            // change, dismiss) — reads settings.json, so we don't want it every frame.
             if (_quickstartDirty || cityDir != _quickstartScannedCityDir)
             {
                 _quickstartDirty = false;
@@ -501,26 +568,16 @@ namespace CityStoryMod.Systems
             }
 
             // Refresh the Story Settings editor's snapshot of settings.json on
-            // the same triggers (city switch, run finish, save-load edge). After
-            // a direct Save, OnSaveSettings pushes the new value itself, so this
-            // is just the city-change / external-edit refresh path.
+            // the same triggers (city switch, run finish, save-load edge, file
+            // change). After a direct Save, OnSaveSettings also pushes the new
+            // value itself.
             if (cityDir != _storySettingsScannedCityDir)
             {
                 _storySettingsScannedCityDir = cityDir;
                 _storySettingsBinding.Update(BuildStorySettingsJson(cityDir));
             }
 
-            // Drain a wizard_done founding summary stashed by the tool executor
-            // on the run's worker thread into the binding the result card reads.
-            string wizardDone = ToolExecutor.TakePendingWizardDone();
-            if (!string.IsNullOrEmpty(wizardDone))
-            {
-                _wizardDoneBinding.Update(wizardDone);
-                // Founding reported — the city is no longer fresh. (The
-                // bootstrapped flip from the same run also clears it, but this
-                // is the immediate signal.)
-                _quickstartDirty = true;
-            }
+            PublishWizardDone();
 
             // Manage the canon watcher's lifecycle — rebuild whenever the
             // city dir changes (rename migration, save switch, first export).
@@ -534,17 +591,18 @@ namespace CityStoryMod.Systems
             // the burst has been quiet for DebounceMs — the agent often
             // writes several files per tool call within a few ms, and a
             // single rescan after the burst is enough.
-            long changeTicks = System.Threading.Interlocked.Read(ref _canonChangeTicksUtc);
-            if (changeTicks != 0)
+            if (ChangeSettled(ref _canonChangeTicksUtc))
             {
-                long now = DateTime.UtcNow.Ticks;
-                double sinceMs = TimeSpan.FromTicks(now - changeTicks).TotalMilliseconds;
-                if (sinceMs >= CanonRescanDebounceMs)
-                {
-                    System.Threading.Interlocked.Exchange(ref _canonChangeTicksUtc, 0);
-                    _canonScannedCityDir = null;
-                    _openEventsScannedCityDir = null;
-                }
+                _canonScannedCityDir = null;
+                _openEventsScannedCityDir = null;
+            }
+            if (ChangeSettled(ref _settingsChangeTicksUtc))
+            {
+                _log.Info("settings.json changed; refreshing what depends on it.");
+                _commandsScannedCityDir = null;
+                _canonScannedCityDir = null;
+                _quickstartDirty = true;
+                _storySettingsScannedCityDir = null;
             }
 
             if (cityDir != _canonScannedCityDir)
@@ -626,32 +684,11 @@ namespace CityStoryMod.Systems
                 _activeEventsPausedBinding.Update(paused);
             }
 
-            if (_pendingRunStart)
-            {
-                _pendingRunStart = false;
-                _runNameBinding.Update(_pendingRunName);
-                _isRunningBinding.Update(true);
-                _lastErrorBinding.Update("");
-                _tokenSummaryBinding.Update("");
-            }
-
             if (_pendingUsageUpdate)
             {
                 _pendingUsageUpdate = false;
-                _tokenSummaryBinding.Update(FormatTokens(_liveUsage));
-            }
-
-            if (_pendingRunFinish)
-            {
-                _pendingRunFinish = false;
-                _isRunningBinding.Update(false);
-                _runNameBinding.Update("");
-                if (_pendingFinishResult.TotalUsage.InputTokens + _pendingFinishResult.TotalUsage.OutputTokens > 0)
-                {
-                    _liveUsage = _pendingFinishResult.TotalUsage;
+                if (_chatEpoch.RunIsCurrent)
                     _tokenSummaryBinding.Update(FormatTokens(_liveUsage));
-                }
-                _lastErrorBinding.Update(_pendingFinishResult.Success ? "" : (_pendingFinishResult.Message ?? "Run failed"));
             }
         }
 
@@ -674,31 +711,43 @@ namespace CityStoryMod.Systems
             StartRun("ui-prompt", StorytellerRun.BuildFreeForm(prompt, _log), prompt, ExtractSlashCommand(prompt));
         }
 
-        // Shared run-launch bookkeeping: show the chat user turn, gate a Carto
-        // refresh on carto-sensitive commands, then hand the RunFunc to the
-        // dispatcher. `displayText` is what the chat shows (the wizard shows a
-        // clean "/new-city" while its run carries the verbose config block);
-        // `cartoCommand` is the slash-command name to gate Carto on (null to
-        // skip). Returns false if the dispatcher isn't ready or a run is in
-        // flight.
+        // Shared run-launch bookkeeping: hand the RunFunc to the dispatcher and,
+        // only if it was accepted, show the chat user turn and gate a Carto
+        // refresh on carto-sensitive commands. `displayText` is what the chat
+        // shows (the wizard shows a clean "/new-city" while its run carries the
+        // verbose config block); `cartoCommand` is the slash-command name to
+        // gate Carto on (null to skip). Returns false if the dispatcher isn't
+        // ready or a run is in flight.
         bool StartRun(string runName, StorytellerDispatcher.RunFunc runFunc, string displayText, string cartoCommand)
         {
-            if (!string.IsNullOrWhiteSpace(displayText))
-                _pendingMessages.Enqueue(new ChatMessage { role = "user", text = displayText });
-
             StorytellerDispatcher dispatcher = Mod.Storyteller;
             if (dispatcher == null)
             {
                 _log.Warn("PromptUISystem: dispatcher not initialized — run dropped.");
+                _lastErrorBinding.Update("The storyteller isn't ready, so this wasn't sent.");
                 return false;
             }
 
+            // What is already queued belongs above this prompt. The new run's
+            // replies queue up behind it, because only this thread drains.
+            DrainMessages();
+            if (!dispatcher.Start(runName, runFunc))
+            {
+                _lastErrorBinding.Update("The storyteller is still busy with another run, so this wasn't sent.");
+                return false;
+            }
+
+            if (!string.IsNullOrWhiteSpace(displayText))
+            {
+                _messages.Add(new ChatMessage { role = "user", text = displayText });
+                PublishMessages();
+            }
             if (cartoCommand != null && _cartoRefreshingCommands.Contains(cartoCommand))
             {
                 _log.Info($"Run '{runName}': /{cartoCommand} triggers a Carto refresh.");
                 World.GetExistingSystemManaged<ExportSystem>()?.RequestCartoExport(automatic: true);
             }
-            return dispatcher.Start(runName, runFunc);
+            return true;
         }
 
         // Returns the command name (without leading "/") if the prompt starts
@@ -721,18 +770,12 @@ namespace CityStoryMod.Systems
 
         void OnClearMessages()
         {
-            _messages.Clear();
-            while (_pendingMessages.TryDequeue(out _)) { }
-            _messagesBinding.Update("[]");
-            _liveUsage = default;
-            _tokenSummaryBinding.Update("");
-            _lastErrorBinding.Update("");
+            ClearChatHistory("cleared from the panel");
         }
 
-        // Public entry point for outside-the-UI callers. Cancels any
-        // in-flight run before wiping history so we don't leave a pending
-        // response that would land into the cleared transcript. Used by
-        // ExportSystem on the save-load edge: a fresh save = a different
+        // Cancels any in-flight run and forgets the conversation before wiping
+        // the history. Used by the panel's clear button, and by ExportSystem on
+        // the save-load edge and a city rename: a fresh save = a different
         // city's worth of context, so the chat history should reset.
         public void ClearChatHistory(string reason)
         {
@@ -742,7 +785,16 @@ namespace CityStoryMod.Systems
             // `--continue` or a resumed API conversation) to pick up context
             // the player no longer sees.
             try { Mod.Storyteller?.ResetSession(); } catch { /* best-effort */ }
-            OnClearMessages();
+            // The cancelled run ends later; this is what keeps it out of the
+            // cleared chat.
+            _chatEpoch.Cleared();
+            _messages.Clear();
+            while (_pendingMessages.TryDequeue(out _)) { }
+            _messagesBinding.Update("[]");
+            _liveUsage = default;
+            _tokenSummaryBinding.Update("");
+            _lastErrorBinding.Update("");
+            _lastNoticeBinding.Update("");
             _log.Info($"Cleared Ghostwriter chat history ({reason}).");
         }
 
@@ -885,14 +937,16 @@ namespace CityStoryMod.Systems
         {
             _quickstartDismissed = false;
             _quickstartDirty = true;
+            // The city dir may be the same as before the load, so nothing else
+            // would make the editor re-read settings.json.
+            _storySettingsScannedCityDir = null;
             if (!string.IsNullOrEmpty(_wizardDoneBinding?.value))
                 _wizardDoneBinding.Update("");
         }
 
         // Sets quickstartAvailable = (city is fresh/un-bootstrapped) && (not
-        // dismissed this session). Reuses the bootstrapped read from
-        // IsCommandApplicable("new-city", …) — a missing settings.json or a
-        // bootstrapped flag that isn't true both count as fresh.
+        // dismissed this session). A missing settings.json or a bootstrapped
+        // flag that isn't true both count as fresh.
         void RecomputeQuickstartAvailable(string cityDir)
         {
             bool fresh = IsCityUnbootstrapped(cityDir);
@@ -975,13 +1029,14 @@ namespace CityStoryMod.Systems
 
             _storySettingsScannedCityDir = cityDir;
             _storySettingsBinding.Update(BuildStorySettingsJson(cityDir));
+            // secrets_visibility decides whether secrets/ is in the canon tree.
+            _canonScannedCityDir = null;
         }
 
         static bool IsCityUnbootstrapped(string cityDir)
         {
             if (string.IsNullOrEmpty(cityDir)) return false;
-            JObject settings = ReadCitySettings(cityDir);
-            return !(settings?["bootstrapped"]?.Value<bool?>() ?? false);
+            return !CitySettings.IsBootstrapped(ReadCitySettings(cityDir));
         }
 
         static string FormatTokens(TokenUsage u)
@@ -1057,7 +1112,7 @@ namespace CityStoryMod.Systems
             switch (name)
             {
                 case "new-city":
-                    return !(settings?["bootstrapped"]?.Value<bool?>() ?? false);
+                    return !CitySettings.IsBootstrapped(settings);
                 default:
                     return true;
             }
@@ -1096,105 +1151,23 @@ namespace CityStoryMod.Systems
         // sidebar doesn't show headers with no entries.
         const int CanonLiteModeThreshold = 500;
 
-        // Walks <cityDir>/events/*.md, parses minimal frontmatter, returns a
-        // JSON array of entries with `status: open`. Output is sorted by
-        // in_world_deadline ascending (most urgent first). Reads only the
-        // first 4 KB of each file — one frontmatter block fits comfortably
-        // and a cap bounds the cost when there are many events.
-        //
-        // No YAML parser dependency — we walk top-level lines looking for
-        // `key:` prefixes. Nested fields (like the options list's per-item
-        // attributes) are intentionally skipped; the inbox card only needs
-        // title + date + deadline. Players opening an event from the inbox
-        // see the full body via the existing FileModal.
+        // JSON array of the open events for the in-panel inbox, most urgent
+        // first. OpenEvents decides what counts as open, so the inbox and the
+        // autonomous loop's cap agree.
         static string ScanOpenEvents(string cityDir)
         {
-            if (string.IsNullOrEmpty(cityDir)) return "[]";
-            string eventsDir = Path.Combine(cityDir, "events");
-            if (!Directory.Exists(eventsDir)) return "[]";
-
             var entries = new List<JObject>();
-            string[] files;
-            try { files = Directory.GetFiles(eventsDir, "*.md"); }
-            catch (Exception ex)
+            foreach (OpenEvent e in OpenEvents.Scan(cityDir, msg => _log.Warn(msg)))
             {
-                _log.Warn($"Open-events scan: listing {eventsDir} failed: {ex.Message}");
-                return "[]";
-            }
-
-            foreach (string path in files)
-            {
-                string head;
-                try
-                {
-                    using FileStream fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
-                    using StreamReader sr = new StreamReader(fs);
-                    char[] buf = new char[4096];
-                    int n = sr.Read(buf, 0, buf.Length);
-                    if (n <= 0) continue;
-                    head = new string(buf, 0, n);
-                }
-                catch { continue; }
-
-                int first = head.IndexOf("---", StringComparison.Ordinal);
-                if (first < 0) continue;
-                int second = head.IndexOf("---", first + 3, StringComparison.Ordinal);
-                string fm = second > 0
-                    ? head.Substring(first + 3, second - first - 3)
-                    : head.Substring(first + 3);
-
-                string status = ExtractTopLevelField(fm, "status");
-                if (!string.Equals(status, "open", StringComparison.Ordinal)) continue;
-
-                string title = ExtractTopLevelField(fm, "title");
-                if (string.IsNullOrEmpty(title)) title = Path.GetFileNameWithoutExtension(path);
-                string date = ExtractTopLevelField(fm, "date") ?? "";
-                string deadline = ExtractTopLevelField(fm, "in_world_deadline") ?? "";
-
                 entries.Add(new JObject
                 {
-                    ["path"] = "events/" + Path.GetFileName(path),
-                    ["title"] = title,
-                    ["date"] = date,
-                    ["in_world_deadline"] = deadline,
+                    ["path"] = e.Path,
+                    ["title"] = e.Title,
+                    ["date"] = e.Date,
+                    ["in_world_deadline"] = e.Deadline,
                 });
             }
-
-            // Sort by deadline ascending (empty deadline sorts last). Same-
-            // deadline ties: keep file order, stable.
-            entries.Sort((a, b) =>
-            {
-                string da = (string)a["in_world_deadline"];
-                string db = (string)b["in_world_deadline"];
-                bool ea = string.IsNullOrEmpty(da);
-                bool eb = string.IsNullOrEmpty(db);
-                if (ea && eb) return 0;
-                if (ea) return 1;
-                if (eb) return -1;
-                return string.CompareOrdinal(da, db);
-            });
-
             return JsonConvert.SerializeObject(entries);
-        }
-
-        // Reads the first top-level YAML field with the given key name from
-        // a frontmatter body (no enclosing --- markers). Top-level means
-        // unindented and not a comment line. Strips an inline `# comment`
-        // suffix from the returned value. Returns null when not found.
-        static string ExtractTopLevelField(string frontmatter, string key)
-        {
-            string prefix = key + ":";
-            foreach (string raw in frontmatter.Split('\n'))
-            {
-                string line = raw.TrimEnd('\r');
-                if (line.Length == 0 || line[0] == ' ' || line[0] == '\t' || line[0] == '#') continue;
-                if (!line.StartsWith(prefix, StringComparison.Ordinal)) continue;
-                string val = line.Substring(prefix.Length).Trim();
-                int hash = val.IndexOf('#');
-                if (hash >= 0) val = val.Substring(0, hash).Trim();
-                return val;
-            }
-            return null;
         }
 
         static string ScanCanonTree(string cityDir)
@@ -1202,7 +1175,7 @@ namespace CityStoryMod.Systems
             if (string.IsNullOrEmpty(cityDir)) return "{}";
             JObject settings = ReadCitySettings(cityDir);
             bool showSecrets = string.Equals(
-                (string)settings?["secrets_visibility"], "shown", StringComparison.Ordinal);
+                CitySettings.GetString(settings, "secrets_visibility"), "shown", StringComparison.Ordinal);
 
             // First pass: collect file lists per subdir and count globally.
             // Cheap — directory enumeration only, no reads. Lets us decide
@@ -1266,21 +1239,10 @@ namespace CityStoryMod.Systems
             }
         }
 
-        // Reads <cityDir>/settings.json into a JObject. Returns null when
-        // the file is missing or unparseable — callers treat that as "no
-        // flags set" (commands fall through to default-applicable).
-        static JObject ReadCitySettings(string cityDir)
-        {
-            if (string.IsNullOrEmpty(cityDir)) return null;
-            string path = Path.Combine(cityDir, "settings.json");
-            if (!File.Exists(path)) return null;
-            try { return JObject.Parse(File.ReadAllText(path)); }
-            catch (Exception ex)
-            {
-                _log.Warn($"PromptUISystem: failed to parse settings.json at {path}: {ex.Message}");
-                return null;
-            }
-        }
+        // Null when the file is missing or unparseable — callers treat that as
+        // "no flags set" (commands fall through to default-applicable).
+        static JObject ReadCitySettings(string cityDir) =>
+            CitySettings.Read(cityDir, msg => _log.Warn($"PromptUISystem: {msg}"));
 
         // Whether the current LLM provider is configured enough to actually
         // run. Mirrors the empty-key/empty-model guard in the Conversation

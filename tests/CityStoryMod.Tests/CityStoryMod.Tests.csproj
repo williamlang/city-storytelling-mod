@@ -28,6 +28,8 @@
     <Compile Include="..\..\Storyteller\QuickstartConfig.cs" Link="LinkedSources\QuickstartConfig.cs" />
     <Compile Include="..\..\Storyteller\CityPointers.cs" Link="LinkedSources\CityPointers.cs" />
     <Compile Include="..\..\Storyteller\OpenEvents.cs" Link="LinkedSources\OpenEvents.cs" />
+    <Compile Include="..\..\Storyteller\ChatEpoch.cs" Link="LinkedSources\ChatEpoch.cs" />
+    <Compile Include="..\..\Storyteller\CitySettings.cs" Link="LinkedSources\CitySettings.cs" />
     <Compile Include="..\..\Storyteller\CartoExportGuard.cs" Link="LinkedSources\CartoExportGuard.cs" />
     <Compile Include="..\..\Storyteller\Conversation.cs" Link="LinkedSources\Conversation.cs" />
     <Compile Include="..\..\Storyteller\HttpRetry.cs" Link="LinkedSources\HttpRetry.cs" />
