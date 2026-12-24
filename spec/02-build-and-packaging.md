@@ -188,7 +188,7 @@ The template's config with three changes, marked ★.
 - `resolve`: extensions `.tsx`, `.ts`, `.js`; modules `node_modules` and `src`; alias `mod.json` → `UI/mod.json`.
 - Minimized with `TerserPlugin`, with an `extractComments.banner` giving id, author, version and dependencies.
 - Plugins: `MiniCssExtractPlugin`, `CSSPresencePlugin`, ★ `DefinePlugin({ __BUILD_TIME__: JSON.stringify(BUILD_TIME) })`, and an inline plugin that prints the stats, `🔨 Built CityStoryMod  (build: <BUILD_TIME>)` (★ the build time; `Updated` after the first run) and the output folder.
-- ★ `BUILD_TIME = new Date().toISOString().slice(0, 16).replace("T", " ")`, for example `2026-12-24 13:50`, in UTC. The panel shows it so a stale cached bundle can be spotted.
+- ★ `BUILD_TIME` is the local time as `yyyy-MM-dd HH:mm`, for example `2026-12-24 13:50`: the date shifted by `getTimezoneOffset()`, then `toISOString().slice(0, 16)` with the `T` replaced by a space. The panel shows it so a stale cached bundle can be spotted.
 
 ## Publish manifest
 
@@ -284,7 +284,8 @@ It imports no toolchain files and references no `Game`, `Colossal.*` or `Unity.*
 Linked files, which must therefore compile with only the .NET Framework, `System.Net.Http` and Newtonsoft.Json:
 
 - Root: `TextUtils.cs`, `PathUtils.cs`, `TemplateScaffolder.cs`, `SessionStub.cs`, `CityRename.cs`
-- `Storyteller/`: `CartoProcessor.cs`, `PngWriter.cs`, `Raster.cs`, `GeoTiffReader.cs`, `MapCoords.cs`, `QuickstartConfig.cs`, `CityPointers.cs`, `CartoExportGuard.cs`, `Conversation.cs`, `HttpRetry.cs`, `ToolExecutor.cs`, `ToolSchemas.cs`, `ToolTurn.cs`, `AnthropicPromptCache.cs`
+- `Storyteller/`: `CartoProcessor.cs`, `PngWriter.cs`, `Raster.cs`, `GeoTiffReader.cs`, `MapCoords.cs`, `QuickstartConfig.cs`, `CityPointers.cs`, `CartoExportGuard.cs`, `Conversation.cs`, `HttpRetry.cs`, `ToolExecutor.cs`, `ToolSchemas.cs`, `ToolTurn.cs`, `AnthropicPromptCache.cs`, `ResponseParsing.cs`, `CommandPrompt.cs`, `RunSlot.cs`, `RunResult.cs`, `RunError.cs`, `SessionSlot.cs`, `ClaudeChat.cs`, `ClaudeStream.cs`, `ChildProcess.cs`, `OpenEvents.cs`, `ChatEpoch.cs`, `CitySettings.cs`
+- `Systems/`: `ActiveEventsCadence.cs`, and from `Collectors/` `BudgetBlock.cs`, `DemographicsTally.cs`, `TradePrice.cs`
 - `Snapshot/*.cs`, all of them
 
 Reference: `System.Net.Http`. Packages: `Newtonsoft.Json` 13.0.3, `Microsoft.NET.Test.Sdk` 17.10.0, `xunit` 2.9.0, `xunit.runner.visualstudio` 2.8.2, `FluentAssertions` 6.12.0.

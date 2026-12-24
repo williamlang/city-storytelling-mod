@@ -115,16 +115,16 @@ All four systems are registered with `UpdateBefore<T>(SystemUpdatePhase.UIUpdate
 | `Mod.cs`, `Settings.cs`, `Locale.cs` | [03](03-lifecycle-settings-locale.md) |
 | `Systems/ExportSystem.cs`, `Systems/Requests/` | [04](04-export-system.md) |
 | `TextUtils.cs`, `PathUtils.cs`, `TemplateScaffolder.cs`, `CityRename.cs`, `SessionStub.cs`, `Storyteller/CityPointers.cs`, `Storyteller/OpenEvents.cs` | [05](05-city-folder.md) |
-| `Systems/Collectors/` | [07](07-snapshot-collectors.md) |
+| `Systems/Collectors/`, including the game-free `BudgetBlock.cs`, `DemographicsTally.cs`, `TradePrice.cs` | [07](07-snapshot-collectors.md) |
 | `Snapshot/` | [08](08-snapshot-diff.md) |
 | `Storyteller/ElectionsBridge.cs`, `InfoLoomBridge.cs`, `CustomChirpsBridge.cs` | [09](09-peer-mod-bridges.md) |
 | `Storyteller/CartoBridge.cs`, `CartoExportGuard.cs`, `Systems/CartoExportRunner.cs` | [10](10-carto-export.md) |
 | `Storyteller/CartoProcessor.cs` | [11](11-carto-processor.md) |
 | `Storyteller/GeoTiffReader.cs`, `PngWriter.cs`, `Raster.cs`, `MapCoords.cs` | [12](12-raster-and-map-image.md) |
-| `Storyteller/StorytellerDispatcher.cs`, `StorytellerRun.cs`, `AgentLoop.cs`, `Conversation.cs`, `ToolSchemas.cs`, `ToolExecutor.cs`, `ToolTurn.cs`, `HttpRetry.cs` | [13](13-agent-runtime.md) |
-| `Storyteller/*Conversation.cs`, `AnthropicPromptCache.cs`, `ClaudeCliRunner.cs` | [14](14-llm-providers.md) |
-| `Systems/ActiveEventsSystem.cs` | [15](15-active-events.md) |
-| `Systems/PromptUISystem.cs`, `CameraNavSystem.cs`, `Storyteller/QuickstartConfig.cs` | [16](16-panel-bridge.md) |
+| `Storyteller/StorytellerDispatcher.cs`, `RunSlot.cs`, `RunResult.cs`, `RunError.cs`, `SessionSlot.cs`, `StorytellerRun.cs`, `CommandPrompt.cs`, `AgentLoop.cs`, `Conversation.cs`, `ToolSchemas.cs`, `ToolExecutor.cs`, `ToolTurn.cs`, `HttpRetry.cs` | [13](13-agent-runtime.md) |
+| `Storyteller/*Conversation.cs`, `AnthropicPromptCache.cs`, `ResponseParsing.cs`, `ClaudeCliRunner.cs`, `ClaudeChat.cs`, `ClaudeStream.cs`, `ChildProcess.cs` | [14](14-llm-providers.md) |
+| `Systems/ActiveEventsSystem.cs`, `ActiveEventsCadence.cs` | [15](15-active-events.md) |
+| `Systems/PromptUISystem.cs`, `CameraNavSystem.cs`, `Storyteller/QuickstartConfig.cs`, `ChatEpoch.cs`, `CitySettings.cs` | [16](16-panel-bridge.md) |
 | `UI/src/` | [17](17-panel-ui.md), [18](18-panel-styling-and-cohtml.md) |
 | `UI/dev/`, UI tests | [18](18-panel-styling-and-cohtml.md) |
 | `template/` | [19](19-template-playbook.md), [20](20-template-commands-and-files.md) |
